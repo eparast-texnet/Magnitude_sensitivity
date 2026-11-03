@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Magnitude sensitivity</title>
+<style>
+  :root { --bg: #eef2f4; --card: #fff; --ink: #1c2830; --muted: #5c6b76; --line: #d5dee4; --accent: #0c5c4c; --warn: #8a2e2e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", Calibri, sans-serif; color: var(--ink); background: var(--bg); }
+  header { background: var(--accent); color: white; padding: 18px 28px; }
+  header h1 { margin: 0; font-size: 22px; }
+  header p { margin: 4px 0 0; font-size: 14px; opacity: 0.92; }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 18px; }
+  .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 720px) { .choices { grid-template-columns: 1fr; } }
+  button.card {
+    text-align: left; background: var(--card); color: var(--ink); border: 1px solid var(--line);
+    border-radius: 12px; padding: 18px 18px 16px; cursor: pointer; box-shadow: 0 1px 4px rgba(0,0,0,0.04);
+  }
+  button.card:hover { border-color: var(--accent); }
+  button.card h2 { margin: 0 0 8px; font-size: 18px; color: var(--accent); }
+  button.card p { margin: 0; font-size: 14px; line-height: 1.45; color: var(--muted); }
+  #status { margin-top: 16px; min-height: 1.2em; }
+  #status.error { color: var(--warn); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Magnitude sensitivity</h1>
+  <p>Choose a deterministic calculation or a probabilistic array design.</p>
+</header>
+<main>
+  <div class="choices">
+    <button type="button" class="card" id="pick_deterministic">
+      <h2>Deterministic</h2>
+      <p>Open the magnitude-sensitivity page. Load a station file, set the area, and calculate Mw on that fixed array, including the 3D isosurface.</p>
+    </button>
+    <button type="button" class="card" id="pick_probabilistic">
+      <h2>Probabilistic</h2>
+      <p>Open the array-design page. Weight an area, mask zones, place candidate stations, and compare magnitude sensitivity across the layouts.</p>
+    </button>
+  </div>
+  <p id="status"></p>
+</main>
+<script>
+function setStatus(text, bad) {
+  const el = document.getElementById("status");
+  el.textContent = text || "";
+  el.className = bad ? "error" : "";
+}
+document.getElementById("pick_probabilistic").addEventListener("click", () => {
+  window.location.href = "/design";
+});
+document.getElementById("pick_deterministic").addEventListener("click", async () => {
+  const btn = document.getElementById("pick_deterministic");
+  btn.disabled = true;
+  setStatus("Starting the deterministic magnitude sensitivity…");
+  try {
+    const res = await fetch("/api/launch-deterministic", { method: "POST" });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || "Could not start the deterministic page");
+    window.location.href = data.url;
+  } catch (err) {
+    setStatus(err && err.message ? err.message : String(err), true);
+    btn.disabled = false;
+  }
+});
+</script>
+</body>
+</html>
