@@ -300,6 +300,7 @@ def run_design(payload):
 
     excluded = np.zeros(xx.shape, dtype=bool)
     outlines = frame.get("aoi") or []
+    area = None
     if outlines:
         inside = np.zeros(xx.shape, dtype=bool)
         for ring in outlines:
@@ -307,6 +308,7 @@ def run_design(payload):
         if not np.any(inside):
             raise ValueError("The area outline does not cover the grid. Draw it inside the area, or upload the outline again.")
         excluded |= ~inside
+        area = inside
         notes.append(f"Area outline keeps {int(np.sum(inside))} of {inside.size} grid cells.")
     brushes = frame.get("brushes") or []
     for stroke in brushes:
@@ -397,13 +399,14 @@ def run_design(payload):
             "Those designs contain fewer new stations."
         )
 
-    order = sorted(range(len(designs)), key=lambda i: designs[i]["azimuth"], reverse=True)
-    passing = [i for i in order if designs[i]["meets_azimuth"]]
-    best = passing[0] if passing else order[0]
+    best, _passing = _rank_designs(designs)
+    meeting = sum(1 for design in designs if design["meets_azimuth"])
     notes.append(
         f"Best design {best + 1} has azimuthal coverage {designs[best]['azimuth']:.1f}°. "
-        f"{len(passing)} of {n_iter} meet the {min_azimuth:.0f}° criterion."
+        f"{meeting} of {n_iter} meet the {min_azimuth:.0f}° criterion."
     )
+    if not designs[best]["complete"]:
+        notes.append("No design placed every new station; the best one has fewer stations.")
     notes.append(
         "Designs are ranked by azimuthal coverage. "
         "Use Magnitude sensitivity to calculate Median (Mw) / Max (Mw) for every scenario."
@@ -421,6 +424,9 @@ def run_design(payload):
         "best": int(best),
         "log": "\n".join(notes),
     }
+    if area is not None:
+        # The outline marks where Median (Mw) / Max (Mw) are scored. Brushes only block stations.
+        result["area"] = [[1 if v else 0 for v in row] for row in area]
     if frame["mode"] == "map":
         result["bounds"] = {
             "west": frame["west"], "east": frame["east"],
@@ -428,6 +434,21 @@ def run_design(payload):
         }
         result["center_ll"] = center_ll
     return result
+
+
+def _rank_designs(designs):
+    """Best design index and the passing ones.
+
+    Designs that placed every new station come first, then the widest azimuthal coverage.
+    """
+    order = sorted(
+        range(len(designs)),
+        key=lambda i: (bool(designs[i]["complete"]), designs[i]["azimuth"]),
+        reverse=True,
+    )
+    passing = [i for i in order if designs[i]["complete"] and designs[i]["meets_azimuth"]]
+    best = passing[0] if passing else order[0]
+    return best, passing
 
 
 _POLY_TYPES = {3, 5, 13, 15, 23, 25}
@@ -591,13 +612,10 @@ def run_sensitivity(payload):
     if k_sta < 1:
         raise ValueError("K must be at least 1.")
     # Masks and weights place the stations. The colormap covers the whole design grid.
-    # Median and maximum use only the focused circle or ellipse when one is set.
+    # Median and maximum use only the area outline, and the focused circle or ellipse when one is set.
     xx, yy = np.meshgrid(x_axis, y_axis)
-    inside = focus_mask(xx, yy, payload.get("focus"))
-    if not np.any(inside):
-        raise ValueError(
-            "The focused area does not cover any grid point. Move it inside the design area or make it larger."
-        )
+    inside = _scored_cells(xx, yy, payload, weight.shape)
+    stats_only = bool(payload.get("stats_only"))
     stride = _display_stride(weight.shape[0], weight.shape[1])
     scenarios = []
     grids = []
@@ -623,6 +641,8 @@ def run_sensitivity(payload):
             "maximum": round(maximum, 3),
             "ratio": None if ratio is None else round(ratio, 3),
         })
+        if stats_only:
+            continue
         view = mw[::stride, ::stride]
         rows = []
         for j in range(view.shape[0]):
@@ -638,6 +658,14 @@ def run_sensitivity(payload):
             rows.append(row)
         grids.append(rows)
     best = min(range(len(scenarios)), key=lambda index: _layout_key(scenarios[index]))
+    if stats_only:
+        # Focus changed after a run: fresh Median / Max on the full grid, without the maps.
+        return {
+            "ok": True,
+            "scenarios": scenarios,
+            "best": int(best),
+            "cells": int(np.sum(inside)),
+        }
     if vmin is None:
         vmin, vmax = 0.0, 1.0
     elif abs(vmax - vmin) < 1e-6:
@@ -656,6 +684,36 @@ def run_sensitivity(payload):
     }
 
 
+def _area_mask(payload, shape):
+    """Grid cells inside the area outline. With no outline, every cell counts."""
+    raw = payload.get("area")
+    if raw is None or (hasattr(raw, "__len__") and len(raw) == 0):
+        return np.ones(shape, dtype=bool)
+    area = np.asarray(raw, dtype=float)
+    if area.shape != tuple(shape):
+        raise ValueError("The area outline does not match the design grid. Run the design again.")
+    area = area > 0
+    if not np.any(area):
+        raise ValueError("The area outline does not cover any grid point. Run the design again.")
+    return area
+
+
+def _scored_cells(xx, yy, payload, shape):
+    """Cells used for Median (Mw) / Max (Mw): inside the outline, and inside the focus when set."""
+    area = _area_mask(payload, shape)
+    focus = focus_mask(xx, yy, payload.get("focus"))
+    if not np.any(focus):
+        raise ValueError(
+            "The focused area does not cover any grid point. Move it inside the design area or make it larger."
+        )
+    inside = focus & area
+    if not np.any(inside):
+        raise ValueError(
+            "The focused area does not overlap the area outline. Move it inside the outline or make it larger."
+        )
+    return inside
+
+
 def _grid_inputs(payload):
     x_axis = np.asarray(payload.get("x") or [], dtype=float)
     y_axis = np.asarray(payload.get("y") or [], dtype=float)
@@ -667,8 +725,8 @@ def _grid_inputs(payload):
     stations = np.asarray(payload.get("stations") or [], dtype=float)
     if stations.ndim != 2 or stations.shape[0] < 1 or stations.shape[1] < 2:
         raise ValueError("This design has no stations.")
-    inside = np.ones(weight.shape, dtype=bool)
-    return x_axis, y_axis, weight, stations, inside
+    area = _area_mask(payload, weight.shape)
+    return x_axis, y_axis, weight, stations, area
 
 
 def _physics_from(payload):
@@ -839,7 +897,7 @@ def _optimize_worker(job_id, prep):
         x_s = x_axis[::stride]
         y_s = y_axis[::stride]
         xx_s, yy_s = np.meshgrid(x_s, y_s)
-        inside_s = focus_mask(xx_s, yy_s, prep.get("focus"))
+        inside_s = focus_mask(xx_s, yy_s, prep.get("focus")) & prep["area"][::stride, ::stride]
         if not np.any(inside_s):
             inside_s = inside[::stride, ::stride]
         prefactor = _prefactor_for(stations0, physics)
@@ -937,13 +995,9 @@ def _optimize_worker(job_id, prep):
 
 
 def start_optimize(payload):
-    x_axis, y_axis, weight, stations, _everywhere = _grid_inputs(payload)
+    x_axis, y_axis, weight, stations, area = _grid_inputs(payload)
     xx, yy = np.meshgrid(x_axis, y_axis)
-    inside = focus_mask(xx, yy, payload.get("focus"))
-    if not np.any(inside):
-        raise ValueError(
-            "The focused area does not cover any grid point. Move it inside the design area or make it larger."
-        )
+    inside = _scored_cells(xx, yy, payload, weight.shape)
     physics = _physics_from(payload)
     n_fixed = int(payload.get("n_fixed") or 0)
     move = [int(index) for index in (payload.get("move") or [])]
@@ -979,6 +1033,7 @@ def start_optimize(payload):
         "y": y_axis,
         "weight": np.asarray(weight, dtype=float),
         "inside": inside,
+        "area": area,
         "focus": payload.get("focus"),
         "iterations": iterations,
         "payload": {

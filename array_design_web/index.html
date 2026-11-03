@@ -203,7 +203,7 @@
         <label for="focus_rotation">Rotation (degrees from east)</label>
         <input id="focus_rotation" value="0">
       </div>
-      <p class="hint">Choose “Focus area”, then click the center. Change the radii to resize it. Until a center is set, Median / Max uses the whole design grid.</p>
+      <p class="hint">Choose “Focus area”, then click the center. Change the radii to resize it. Until a center is set, Median / Max uses the area outline, or the whole design grid when there is no outline.</p>
       <ul id="focus_list" class="plain"></ul>
       <div class="actions">
         <button type="button" class="secondary" id="clear_focus">Clear focused area</button>
@@ -228,7 +228,7 @@
       <input id="min_azimuth" value="180">
       <label for="target_mw">Target median Mw</label>
       <input id="target_mw" value="1" disabled>
-      <p class="hint">Azimuthal coverage is 360° minus the largest gap around the center of the weights. Layouts are ranked by that coverage. Magnitude sensitivity then reports Median (Mw) and Max (Mw) inside the focused area, or on the whole design grid if none is set. The best scenario is the lowest maximum, then the lowest median. Masks and weights are used only to place stations.</p>
+      <p class="hint">Azimuthal coverage is 360° minus the largest gap around the center of the weights. Layouts are ranked by that coverage. Magnitude sensitivity then reports Median (Mw) and Max (Mw) inside the area outline (the whole design grid when there is no outline), and only inside the focused area when one is set. The best scenario is the lowest maximum, then the lowest median. Brush masks and weights are used only to place stations. Designs that could not place every new station are ranked after the complete ones.</p>
     </section>
     <section>
       <h2>4. Masked zones</h2>
@@ -357,7 +357,7 @@
 <div id="sens_modal" hidden>
   <div class="card">
     <h2>Magnitude sensitivity</h2>
-    <p class="hint">These settings are applied to every station layout. Masks and weights are used only while placing stations. The magnitude map covers the whole design grid, including the masked areas.</p>
+    <p class="hint">These settings are applied to every station layout. Masks and weights are used only while placing stations. The magnitude map covers the whole design grid, including the masked areas. Median (Mw) / Max (Mw) count only the grid points inside the area outline.</p>
     <label for="sens_u">Noise amplitude u (m/s)</label>
     <input id="sens_u" value="1e-8">
     <div class="row">
@@ -900,8 +900,11 @@ function updateBadge() {
   }
   const scenario = sensResult.scenarios[shown];
   badge.hidden = false;
-  const where = focus ? "in the focused area" : "on the design grid";
-  if (scenario.empty || scenario.median == null || scenario.maximum == null) {
+  const where = focus ? "in the focused area"
+    : (result && result.area ? "inside the area outline" : "on the design grid");
+  if (sensResult.pending) {
+    badge.innerHTML = "<div class=\"cap\">Median (Mw) / Max (Mw) " + where + "</div><strong>Updating…</strong>";
+  } else if (scenario.empty || scenario.median == null || scenario.maximum == null) {
     badge.innerHTML = "<div class=\"cap\">Median (Mw) / Max (Mw) " + where + "</div><strong>No grid points inside</strong>";
   } else {
     badge.innerHTML = "<div class=\"cap\">Median (Mw) / Max (Mw) " + where + "</div><strong>" +
@@ -1009,7 +1012,7 @@ function refreshLists() {
   if (focusList) {
     focusList.innerHTML = focus && focus.center
       ? "<li>" + focusLabel() + "</li>"
-      : "<li>No focused area. Median / Max uses the whole design grid.</li>";
+      : "<li>No focused area. Median / Max uses " + (result && result.area ? "the area outline" : "the whole design grid") + ".</li>";
   }
   syncSensChrome();
   refreshMoveList();
@@ -1105,29 +1108,6 @@ function viewAxes() {
     y: result.y.filter((_, index) => index % stride === 0).slice(0, ny)
   };
 }
-function statsInside(grid, axes) {
-  const spec = focusMetres();
-  const values = [];
-  for (let j = 0; j < grid.length; j++) {
-    for (let i = 0; i < grid[j].length; i++) {
-      const value = grid[j][i];
-      if (value == null || !Number.isFinite(value)) continue;
-      if (spec) {
-        const x = axes.x[i];
-        const y = axes.y[j];
-        if (x == null || y == null || !pointInFocus(x, y, spec)) continue;
-      }
-      values.push(value);
-    }
-  }
-  if (!values.length) return null;
-  values.sort((a, b) => a - b);
-  const mid = Math.floor(values.length / 2);
-  const median = values.length % 2 ? values[mid] : 0.5 * (values[mid - 1] + values[mid]);
-  const maximum = values[values.length - 1];
-  const ratio = Math.abs(maximum) < 0.05 ? null : median / maximum;
-  return { median, maximum, ratio };
-}
 function layoutBetter(candidate, current) {
   if (!candidate || candidate.maximum == null || !Number.isFinite(candidate.maximum)) return false;
   if (!current || current.maximum == null || !Number.isFinite(current.maximum)) return true;
@@ -1145,32 +1125,65 @@ function bestScenarioIndex(scenarios) {
 function cloneScenarios(list) {
   return (list || []).map(item => Object.assign({}, item));
 }
-function applyFocusToScenarios() {
-  if (!sensResult || !sensResult.baseScenarios) return;
-  const key = focusKey();
-  if (key === (sensResult.statKey || "")) {
-    sensResult.scenarios = cloneScenarios(sensResult.baseScenarios);
-  } else {
-    const axes = viewAxes();
-    sensResult.scenarios = (sensResult.grids || []).map((grid, index) => {
-      if (!grid || !axes) return Object.assign({}, sensResult.baseScenarios[index] || {});
-      const stats = statsInside(grid, axes);
-      if (!stats) return { median: null, maximum: null, ratio: null, empty: true };
-      return {
-        median: Math.round(stats.median * 1000) / 1000,
-        maximum: Math.round(stats.maximum * 1000) / 1000,
-        ratio: stats.ratio == null ? null : Math.round(stats.ratio * 1000) / 1000
-      };
-    });
-  }
-  sensResult.best = bestScenarioIndex(sensResult.scenarios);
+function relabelScenarios() {
   const pick = document.getElementById("scenario_pick");
-  if (pick && pick.options.length === (sensResult.scenarios || []).length) {
+  if (pick && sensResult && pick.options.length === (sensResult.scenarios || []).length) {
     sensResult.scenarios.forEach((scenario, index) => {
       const mark = sensResult.best === index ? " (lowest max)" : "";
       pick.options[index].text = "Scenario " + (index + 1) + mark + " — " + ratioText(scenario);
     });
   }
+}
+// Median / Max for a new focus come from the server on the full grid.
+// The map in the page is thinned, so it is not used for these numbers.
+let focusStatsSeq = 0;
+let focusStatsTimer = null;
+function applyFocusToScenarios() {
+  if (!sensResult || !sensResult.baseScenarios) return;
+  if (focusStatsTimer) { clearTimeout(focusStatsTimer); focusStatsTimer = null; }
+  focusStatsSeq += 1;
+  const key = focusKey();
+  if (key === (sensResult.statKey || "")) {
+    sensResult.pending = false;
+    sensResult.scenarios = cloneScenarios(sensResult.baseScenarios);
+    sensResult.best = bestScenarioIndex(sensResult.scenarios);
+    relabelScenarios();
+    return;
+  }
+  const seq = focusStatsSeq;
+  sensResult.pending = true;
+  setStatus("Updating Median (Mw) / Max (Mw)…");
+  focusStatsTimer = setTimeout(() => { focusStatsTimer = null; fetchFocusStats(seq); }, 350);
+}
+async function fetchFocusStats(seq) {
+  const target = sensResult;
+  if (!result || !target) return;
+  const payload = Object.assign({
+    x: result.x, y: result.y, weight: result.weight, area: result.area || null,
+    designs: result.designs.map(design => ({ stations: design.stations })),
+    stats_only: true
+  }, target.physics || sensPayload());
+  attachFocus(payload);
+  try {
+    const res = await fetch("/api/sensitivity", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (seq !== focusStatsSeq || target !== sensResult) return;
+    if (!data.ok) throw new Error(data.error || "Could not update Median / Max");
+    target.scenarios = data.scenarios;
+    target.best = data.best;
+    target.pending = false;
+    relabelScenarios();
+    setStatus(focus ? "Median (Mw) / Max (Mw) updated for the focused area." : "Median (Mw) / Max (Mw) updated.");
+  } catch (err) {
+    if (seq !== focusStatsSeq || target !== sensResult) return;
+    target.scenarios = target.scenarios.map(() => ({ median: null, maximum: null, ratio: null, empty: true }));
+    target.pending = false;
+    relabelScenarios();
+    setStatus(explain(err), true);
+  }
+  render();
 }
 function attachFocus(payload) {
   const spec = focusMetres();
@@ -1580,6 +1593,8 @@ function selectScenario(index) {
   render();
 }
 function showScenarios(data) {
+  if (focusStatsTimer) { clearTimeout(focusStatsTimer); focusStatsTimer = null; }
+  focusStatsSeq += 1;
   sensResult = data;
   sensResult.baseScenarios = cloneScenarios(data.scenarios);
   sensResult.statKey = focusKey();
@@ -1620,13 +1635,11 @@ document.getElementById("run_scenarios").addEventListener("click", async () => {
   btn.disabled = true;
   note.textContent = "Running all scenarios…";
   note.className = "hint";
-  const payload = {
-    x: result.x, y: result.y, weight: result.weight,
-    designs: result.designs.map(design => ({ stations: design.stations })),
-    u: num("sens_u"), rho: num("sens_rho"), vp: num("sens_vp"), vs: num("sens_vs"),
-    q: num("sens_q"), k: num("sens_k"), stress: num("sens_stress"),
-    depth: num("sens_depth"), k_sta: num("sens_ksta")
-  };
+  const physics = sensPayload();
+  const payload = Object.assign({
+    x: result.x, y: result.y, weight: result.weight, area: result.area || null,
+    designs: result.designs.map(design => ({ stations: design.stations }))
+  }, physics);
   attachFocus(payload);
   try {
     const res = await fetch("/api/sensitivity", {
@@ -1635,6 +1648,7 @@ document.getElementById("run_scenarios").addEventListener("click", async () => {
     const data = await res.json();
     if (!data.ok) throw new Error(data.error || "Magnitude run failed");
     document.getElementById("sens_modal").hidden = true;
+    data.physics = physics;
     showScenarios(data);
   } catch (err) {
     note.textContent = explain(err);
@@ -1895,14 +1909,16 @@ function applyOptimized(data) {
     sensResult = {
       scenarios: result.designs.map(() => ({ median: null, maximum: null, ratio: null })),
       grids: result.designs.map(() => null),
-      vmin: data.vmin, vmax: data.vmax, best: shown
+      vmin: data.vmin, vmax: data.vmax, best: shown,
+      physics: sensPayload()
     };
   }
   sensResult.grids[shown] = data.grid;
   sensResult.scenarios[shown] = { median: data.median, maximum: data.maximum, ratio: data.ratio };
-  if (!sensResult.baseScenarios) sensResult.baseScenarios = cloneScenarios(sensResult.scenarios);
-  sensResult.baseScenarios[shown] = { median: data.median, maximum: data.maximum, ratio: data.ratio };
+  // The other scenarios already hold numbers for the current focus, so they become the new baseline.
+  sensResult.baseScenarios = cloneScenarios(sensResult.scenarios);
   sensResult.statKey = focusKey();
+  sensResult.best = bestScenarioIndex(sensResult.scenarios);
   if (data.view_x && data.view_y) {
     sensResult.view_x = data.view_x;
     sensResult.view_y = data.view_y;
@@ -1915,7 +1931,7 @@ function applyOptimized(data) {
   if (!pick.options.length) {
     pick.innerHTML = result.designs.map((_d, i) => "<option value=\"" + i + "\">Scenario " + (i + 1) + "</option>").join("");
   }
-  if (pick.options[shown]) pick.options[shown].text = "Scenario " + (shown + 1) + " — " + ratioText(sensResult.scenarios[shown]);
+  relabelScenarios();
   document.getElementById("plot_bar").hidden = false;
   pick.value = String(shown);
   render();
@@ -2559,7 +2575,7 @@ document.querySelectorAll('input[name="focus_shape"]').forEach(el => {
 });
 document.getElementById("clear_focus").addEventListener("click", () => {
   focus = null;
-  setStatus("Focused area cleared. Median (Mw) / Max (Mw) uses the whole design grid.");
+  setStatus("Focused area cleared. Median (Mw) / Max (Mw) uses " + (result && result.area ? "the area outline." : "the whole design grid."));
   refreshLists();
   applyFocusToScenarios();
   render();
@@ -2600,7 +2616,7 @@ document.getElementById("opt_btn").addEventListener("click", async () => {
   note.textContent = "Starting the search…";
   const design = result.designs[shown];
   const payload = Object.assign({
-    x: result.x, y: result.y, weight: result.weight,
+    x: result.x, y: result.y, weight: result.weight, area: result.area || null,
     stations: design.stations, n_fixed: design.n_fixed, move,
     min_distance: num("min_distance"), iterations: num("opt_iter"), mode: result.mode
   }, sensPayload());
@@ -2654,7 +2670,7 @@ async function loadVolume() {
   note.textContent = "Calculating the magnitude volume…";
   const design = result.designs[shown];
   const payload = Object.assign({
-    x: result.x, y: result.y, weight: result.weight,
+    x: result.x, y: result.y, weight: result.weight, area: result.area || null,
     stations: design.stations, n_fixed: design.n_fixed
   }, sensPayload());
   const iso = document.getElementById("iso_mw");
