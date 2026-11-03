@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use this software or change it, cite this repository."
+title: "Magnitude sensitivity"
+type: software
+authors:
+  - name: "eparast-texnet"
+repository-code: "https://github.com/eparast-texnet/Magnitude_sensitivity"
+url: "https://github.com/eparast-texnet/Magnitude_sensitivity"
+license: "LicenseRef-Cite-Repository"
+year: 2026
+preferred-citation:
+  type: software
+  title: "Magnitude sensitivity"
+  authors:
+    - name: "eparast-texnet"
+  year: 2026
+  url: "https://github.com/eparast-texnet/Magnitude_sensitivity"

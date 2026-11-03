@@ -10,6 +10,9 @@ After the layouts are drawn, Magnitude sensitivity runs the homogeneous
 closed-form magnitude on every scenario. The map then shows one scenario
 at a time, with Median (Mw) / Max (Mw) inside the area of interest.
 
+Use or modification of this software must cite this repository.
+See LICENSE and CITATION.cff.
+
 Run this file and open the printed http://127.0.0.1 address.
 """
 

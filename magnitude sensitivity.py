@@ -8,6 +8,9 @@ A lat/lon area is drawn over a background map. 2D uses one depth.
 3D draws that plan view plus an isosurface at a chosen Mw.
 The magnitude equation is the current homogeneous closed form.
 Ctrl+C stops the page.
+
+Use or modification of this software must cite this repository.
+See LICENSE and CITATION.cff.
 """
 
 import base64
