@@ -103,3 +103,23 @@ table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); }
 pre { white-space: pre-wrap; background: #f7fafb; border-radius: 6px; padding: 10px; font-size: 12px; max-height: 220px; overflow: auto; }
 [hidden] { display: none !important; }
+
+/* Wide screens: the page fills the window. The inputs and the results scroll on their own,
+   and the map is sized to the height that is left, so it is visible without scrolling. */
+@media (min-width: 981px) {
+  html, body { height: 100%; }
+  body { display: flex; flex-direction: column; overflow: hidden; }
+  header { flex: none; padding: 10px 28px; }
+  main { flex: 1; min-height: 0; align-items: stretch; }
+  main > * { min-height: 0; overflow-y: auto; padding-right: 4px; }
+  /* Run and project buttons stay in reach while the inputs scroll. */
+  .run-bar { position: sticky; bottom: 0; margin-bottom: 0; z-index: 5; box-shadow: 0 -6px 12px -8px rgba(0,0,0,0.35); }
+  #geo_map { height: max(300px, calc(100vh - var(--view-chrome, 330px))); }
+  #xy_wrap canvas { width: auto; max-width: min(100%, 680px); max-height: max(300px, calc(100vh - var(--view-chrome, 330px))); }
+  #iso_view { height: max(300px, min(560px, calc(100vh - 260px))); }
+}
+@media (min-width: 1500px) {
+  main { grid-template-columns: minmax(620px, 720px) 1fr; }
+  .form-cols { column-count: 2; column-gap: 14px; }
+  .form-cols section { break-inside: avoid; }
+}
