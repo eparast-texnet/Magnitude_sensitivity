@@ -1,0 +1,76 @@
+"""The package must reproduce the original scripts' numbers exactly.
+
+Golden values come from tests/baseline/capture_baseline.py, which runs the
+same cases through the scripts at commit d22fcdd.
+"""
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from cases import build_cases, differences
+from magnitude_sensitivity.array_design import design, optimizer, sensitivity, shapefile, volume
+from magnitude_sensitivity.core import isosurface, physics
+from magnitude_sensitivity.deterministic import render, service
+
+GOLDEN = Path(__file__).resolve().parent / "baseline" / "golden" / "baseline.json"
+
+
+class PackageAdapter:
+    def __init__(self, folder):
+        self.store = service.CaseStore(folder)
+        self.det_mo_prefactor = self.ad_mo_prefactor = physics.mo_prefactor
+        self.det_combined_mw = self.ad_combined_mw = physics.combined_mw
+        self.det_isosurface = self.ad_isosurface = isosurface.isosurface_triangles
+        self.det_preview = service.preview_table
+        self.ad_run_design = design.run_design
+        self.ad_run_sensitivity = sensitivity.run_sensitivity
+        self.ad_run_volume = volume.run_volume
+        self.ad_shapefile = shapefile.read_uploaded_shapefile
+        self._run_id = None
+
+    def det_run(self, payload):
+        result = service.run_case(payload, self.store)
+        self._run_id = result["run_id"]
+        folder = self.store.folder(self._run_id)
+        stored = np.load(folder / "case.npz")
+        return {
+            "result": {k: v for k, v in result.items() if k not in ("run_id", "mw_url", "plan_url", "stations_url")},
+            "stored": {key: np.array(stored[key]) for key in stored.files},
+            "meta": json.loads((folder / "case.json").read_text(encoding="utf-8")),
+            "stations_csv": (folder / "stations.csv").read_text(encoding="utf-8"),
+        }
+
+    def det_view(self, _run, payload):
+        result = service.update_view(dict(payload, run_id=self._run_id), self.store)
+        return {k: v for k, v in result.items() if k not in ("run_id", "plan_url")}
+
+    def ad_optimize(self, payload, seed):
+        started = optimizer.start_optimize(payload, seed=seed, background=False)
+        return optimizer.job_snapshot(started["job"])
+
+
+@pytest.fixture(scope="module")
+def results(tmp_path_factory, request):
+    def no_basemap(_ax):
+        raise RuntimeError("offline")
+
+    original = render.add_basemap
+    render.add_basemap = no_basemap
+    request.addfinalizer(lambda: setattr(render, "add_basemap", original))
+    return build_cases(PackageAdapter(tmp_path_factory.mktemp("results")))
+
+
+GOLDEN_CASES = json.loads(GOLDEN.read_text(encoding="utf-8"))
+
+
+def test_same_case_list(results):
+    assert sorted(results) == sorted(GOLDEN_CASES)
+
+
+@pytest.mark.parametrize("name", sorted(GOLDEN_CASES))
+def test_matches_original(results, name):
+    actual = json.loads(json.dumps(results[name]))
+    assert differences(GOLDEN_CASES[name], actual) == []

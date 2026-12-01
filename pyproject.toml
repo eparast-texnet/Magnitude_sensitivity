@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "magnitude-sensitivity"
+version = "1.0.0"
+description = "Deterministic magnitude-sensitivity maps and probabilistic seismic array design."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "LicenseRef-Cite-Repository"
+license-files = ["LICENSE"]
+dependencies = [
+    "numpy==2.5.5",
+    "scipy==1.18.1",
+    "pandas==3.1.2",
+    "matplotlib==3.11.2",
+    "pyproj==3.8.0",
+    "utm==0.9.0",
+    "contextily==1.7.1",
+    "fastapi==0.165.0",
+    "uvicorn==0.55.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0", "httpx==0.29.0"]
+
+[project.scripts]
+magnitude-sensitivity = "magnitude_sensitivity.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+magnitude_sensitivity = ["static/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
