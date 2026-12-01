@@ -10,8 +10,12 @@ Needs Python 3.12 or newer. One-time setup, from this folder:
 
 ```
 py -3.14 -m venv magsens_venv
-magsens_venv\Scripts\python -m pip install --no-cache-dir -e .
+magsens_venv\Scripts\python -m pip install --no-cache-dir -r requirements.txt
+magsens_venv\Scripts\python -m pip install --no-cache-dir --no-deps -e .
 ```
+
+`requirements.txt` pins every package, including indirect ones, to the exact versions that were
+tested. `--no-deps` then adds only this package, so pip cannot pick different versions.
 
 Then start it:
 
@@ -39,6 +43,18 @@ in an `X-MagSens-Secret` header, so only the portal can reach it, and `--parent-
 stop when the portal stops. The pages use relative addresses only, so they work at
 `/embedded/magsens/` exactly as they do at `/`.
 
+On the server, use a machine-wide Python 3.14 install and create the environment in this folder
+with the three commands under "Run it on your computer". Then check it:
+
+```
+magsens_venv\Scripts\python -m pip check
+magsens_venv\Scripts\python -m magnitude_sensitivity --no-browser --port 8799
+```
+
+`pip check` must report no broken requirements. The second command should start the server;
+stop it with Ctrl+C. The portal's `EmbeddedApps:magsens` setting points at
+`magsens_venv\Scripts\python.exe` in this folder.
+
 ## Layout
 
 ```
@@ -56,9 +72,15 @@ docs/SCIENCE_NOTES.md   What the two tools calculate differently, and why that w
 ## Development
 
 ```
-magsens_venv\Scripts\python -m pip install --no-cache-dir -e .[dev]
+magsens_venv\Scripts\python -m pip install --no-cache-dir -r requirements-dev.txt
+magsens_venv\Scripts\python -m pip install --no-cache-dir --no-deps -e .
 magsens_venv\Scripts\python -m pytest
 ```
+
+Dependency versions are pinned twice: the direct ones in `pyproject.toml`, and every package in
+`requirements.txt` (runtime) and `requirements-dev.txt` (adds pytest and httpx). To change a
+version, change it in `pyproject.toml`. Then regenerate both requirements files from a new, empty
+venv as their header comments describe, and run the full test suite.
 
 `tests/test_baseline.py` runs 47 cases and requires the exact numbers the original scripts
 produced (commit `d22fcdd`). A change that alters any number fails there. If a number is meant
