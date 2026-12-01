@@ -48,7 +48,15 @@ async function readPreview(text: string): Promise<void> {
     utm_letter: val("utm_letter"),
     coord_mode: checkedValue("coord_mode")
   };
-  const data = await postJson(ROUTES.deterministic.preview, body, "Could not read the station file");
+  // Forget the old summary first, so "Fill area" never uses another file's extent.
+  preview = null;
+  let data: Json;
+  try {
+    data = await postJson(ROUTES.deterministic.preview, body, "Could not read the station file");
+  } catch (err) {
+    byId("file_info").textContent = "The station file could not be read with these settings.";
+    throw err;
+  }
   preview = data;
   const sel = byId<HTMLSelectElement>("noise_column");
   const previous = sel.value;
@@ -83,6 +91,21 @@ document.querySelectorAll('input[name="aoi_mode"]').forEach(el => {
 document.querySelectorAll('input[name="view_mode"]').forEach(el => {
   el.addEventListener("change", showView);
 });
+// The summary depends on how the coordinates are read, so read the file again when that changes.
+async function refreshPreview(): Promise<void> {
+  if (!csvText) return;
+  try {
+    await readPreview(csvText);
+    setStatus("");
+  } catch (err) {
+    setStatus(explainFetch(err), true);
+  }
+}
+document.querySelectorAll('input[name="coord_mode"]').forEach(el => {
+  el.addEventListener("change", refreshPreview);
+});
+byId("utm_zone").addEventListener("change", refreshPreview);
+byId("utm_letter").addEventListener("change", refreshPreview);
 showAoi();
 showView();
 checkHealth().catch(function () {
@@ -106,7 +129,8 @@ byId("example_btn").addEventListener("click", async () => {
   csvText = EXAMPLE;
   byId<HTMLInputElement>("stations_file").value = "";
   (document.querySelector('input[name="aoi_mode"][value="square"]') as HTMLInputElement).checked = true;
-  (document.querySelector('input[name="coord_mode"][value="utm"]') as HTMLInputElement).checked = true;
+  // Auto reads the example as easting/northing and still reads a lat/lon file chosen afterwards.
+  (document.querySelector('input[name="coord_mode"][value="auto"]') as HTMLInputElement).checked = true;
   showAoi();
   setField("east_min", "0");
   setField("east_max", "20");
@@ -123,7 +147,9 @@ byId("example_btn").addEventListener("click", async () => {
 
 byId("fit_btn").addEventListener("click", () => {
   if (!preview || !preview.extent) {
-    setStatus("Load a station file first.", true);
+    setStatus(csvText
+      ? "The station file could not be read with these settings. Check the coordinate choice."
+      : "Load a station file first.", true);
     return;
   }
   const ex = preview.extent;
