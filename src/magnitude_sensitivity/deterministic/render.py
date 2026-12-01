@@ -147,7 +147,8 @@ def _section_axes(fig, x_plot, y_plot):
     y_range = max(float(np.nanmax(y_plot) - np.nanmin(y_plot)), 1e-9)
     y_span = float(np.clip(x_span * (y_range / x_range), 4.2, 8.2))
     ns_w, ew_h, cbar_w = 2.15, 2.05, 0.42
-    left, right, bottom, top = 0.07, 0.98, 0.07, 0.90
+    # The right margin holds the colorbar's tick labels and its "Mw" label.
+    left, right, bottom, top = 0.07, 0.91, 0.07, 0.90
     fig.set_size_inches(
         (x_span + ns_w + cbar_w) / (right - left),
         (y_span + ew_h) / (top - bottom),
