@@ -41,19 +41,34 @@ def sample_stations(pdf, xx, yy, n_new, min_distance, fixed, rng):
     if total <= 0:
         raise ValueError("The weight map is empty. Add a weight or shrink the masked zones.")
     probability = flat / total
+    if not np.all(np.isfinite(probability)) or np.any(probability < 0):
+        raise ValueError("The weight map has values that are not valid weights.")
+    # One draw is rng.random() looked up in the cumulative distribution. That is
+    # what rng.choice(cells, p=probability) does internally (same draws, same
+    # cells), but the cumulative sum is built once instead of on every attempt.
+    cdf = probability.cumsum()
+    cdf /= cdf[-1]
     chosen = [np.asarray(point, dtype=float) for point in fixed]
+    # Easting and northing of every chosen station, for the spacing check in one call.
+    placed_x = np.empty(len(fixed) + n_new, dtype=float)
+    placed_y = np.empty(len(fixed) + n_new, dtype=float)
+    for n, point in enumerate(chosen):
+        placed_x[n] = point[0]
+        placed_y[n] = point[1]
     attempts = 0
     limit = max(2000, n_new * 400)
-    cells = np.arange(probability.size)
     while len(chosen) < len(fixed) + n_new and attempts < limit:
         attempts += 1
-        index = int(rng.choice(cells, p=probability))
+        index = int(cdf.searchsorted(rng.random(), side="right"))
         iy, ix = np.unravel_index(index, pdf.shape)
         point = np.array([xx[iy, ix], yy[iy, ix]], dtype=float)
-        if min_distance > 0 and any(
-            float(np.hypot(point[0] - other[0], point[1] - other[1])) <= min_distance for other in chosen
+        n = len(chosen)
+        if min_distance > 0 and n and np.any(
+            np.hypot(point[0] - placed_x[:n], point[1] - placed_y[:n]) <= min_distance
         ):
             continue
+        placed_x[n] = point[0]
+        placed_y[n] = point[1]
         chosen.append(point)
     return np.vstack(chosen), attempts >= limit and len(chosen) < len(fixed) + n_new
 
