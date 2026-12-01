@@ -10,7 +10,7 @@ Use or modification of this software must cite this repository.
 See LICENSE and CITATION.cff.
 """
 
-from typing import Annotated, Union
+from typing import Annotated, Any, Union
 
 from pydantic import (
     BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, model_validator,
@@ -22,6 +22,10 @@ Scalar = Union[StrictBool, StrictInt, StrictFloat, StrictStr, None]
 NumberLike = Union[StrictBool, StrictInt, StrictFloat, StrictStr]
 # A point is [x, y] (metres) or [lon, lat] (degrees). Extra entries are passed on.
 Point = Annotated[list[NumberLike], Field(min_length=2)]
+# A grid of rows sent back by the page (up to 25,000 cells). Only the rows are
+# checked here: checking every cell costs more than the calculation it feeds,
+# and the service's own numpy conversion rejects a cell that is not a number.
+Grid = list[list[Any]]
 
 
 class _Request(BaseModel):
@@ -157,8 +161,8 @@ class _AdGrid(_Request):
     """The design grid sent back with every follow-up calculation, plus the physics."""
     x: Union[list[Scalar], None] = None
     y: Union[list[Scalar], None] = None
-    weight: Union[list[list[Scalar]], None] = None
-    area: Union[list[list[Scalar]], None] = None
+    weight: Union[Grid, None] = Field(None, description="Weight per grid cell, rows of y.")
+    area: Union[Grid, None] = Field(None, description="1 inside the area outline, rows of y.")
     focus: Union[FocusSpec, None] = None
     u: Scalar = None
     rho: Scalar = None
