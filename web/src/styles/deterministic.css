@@ -100,3 +100,21 @@ pre {
   overflow: auto;
 }
 a { color: var(--accent-2); }
+
+/* Wide screens: the page fills the window. The inputs and the results scroll on their own,
+   and the figure is sized to the height that is left, so a result is visible without scrolling. */
+@media (min-width: 981px) {
+  html, body { height: 100%; }
+  body { display: flex; flex-direction: column; overflow: hidden; }
+  header { flex: none; padding: 10px 28px; }
+  main { flex: 1; min-height: 0; align-items: stretch; }
+  main > * { min-height: 0; overflow-y: auto; padding-right: 4px; }
+  .maps { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); align-items: start; }
+  .plot-block img { width: auto; max-width: 100%; max-height: max(260px, calc(100vh - 330px)); margin: 8px auto 0; }
+  #iso_view { height: max(260px, min(560px, calc(100vh - 330px))); }
+}
+@media (min-width: 1500px) {
+  main { grid-template-columns: minmax(620px, 720px) 1fr; }
+  .form-cols { column-count: 2; column-gap: 14px; }
+  .form-cols section { break-inside: avoid; }
+}
