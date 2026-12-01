@@ -38,11 +38,16 @@ def _exit_with_parent(pid):
         if os.name == "nt":
             import ctypes
 
-            kernel32 = ctypes.windll.kernel32
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
             kernel32.OpenProcess.restype = ctypes.c_void_p
+            kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
             kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
             handle = kernel32.OpenProcess(0x00100000, False, int(pid))  # SYNCHRONIZE
-            if handle:
+            if not handle:
+                if ctypes.get_last_error() != 87:  # 87: no such process
+                    sys.stderr.write(f"Cannot watch process {pid}; continuing without it.\n")
+                    return
+            else:
                 kernel32.WaitForSingleObject(handle, 0xFFFFFFFF)
         else:
             import time
