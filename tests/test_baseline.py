@@ -4,6 +4,7 @@ Golden values come from tests/baseline/capture_baseline.py, which runs the
 same cases through the scripts at commit d22fcdd.
 """
 
+import copy
 import json
 from pathlib import Path
 
@@ -67,11 +68,35 @@ def results(tmp_path_factory, request):
 GOLDEN_CASES = json.loads(GOLDEN.read_text(encoding="utf-8"))
 
 
+def _station_beyond_grid(case):
+    """PB07 lies beyond the grid (area filter off). The original scripts gave it
+    the nearest edge cell's Mw; the package leaves its Mw blank."""
+    run = case["run"]
+    for row in run["result"]["stations"]:
+        if row["name"] == "PB07":
+            row["mw"] = None
+    run["stations_csv"] = "\n".join(
+        line.rsplit(",", 1)[0] + "," if line.startswith("PB07,") else line
+        for line in run["stations_csv"].split("\n")
+    )
+
+
+# Deliberate changes since the original scripts, agreed with the maintainer.
+# Each edits a copy of the golden case before comparing, so everything else
+# in that case must still match exactly. The golden file itself is not edited.
+INTENDED_CHANGES = {
+    "deterministic/latlon_2d_bad_noise_column": _station_beyond_grid,
+}
+
+
 def test_same_case_list(results):
     assert sorted(results) == sorted(GOLDEN_CASES)
 
 
 @pytest.mark.parametrize("name", sorted(GOLDEN_CASES))
 def test_matches_original(results, name):
+    expected = copy.deepcopy(GOLDEN_CASES[name])
+    if name in INTENDED_CHANGES:
+        INTENDED_CHANGES[name](expected)
     actual = json.loads(json.dumps(results[name]))
-    assert differences(GOLDEN_CASES[name], actual) == []
+    assert differences(expected, actual) == []

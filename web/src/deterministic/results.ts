@@ -10,10 +10,15 @@ let stationsUrl = "";
 
 /** The "Stations in the area" table: Mw at each station for the depth on show. */
 function showStationTable(stations: Json[], depthM: number): void {
+  // mw is null for a station beyond the calculated grid (area filter off).
   const rows = stations.slice(0, 25).map((r: Json) =>
-    '<tr><td>' + r.name + '</td><td>' + r.noise.toExponential(2) + '</td><td>' + r.mw.toFixed(2) + '</td></tr>'
+    '<tr><td>' + r.name + '</td><td>' + r.noise.toExponential(2) + '</td><td>' +
+    (r.mw == null ? "—" : r.mw.toFixed(2)) + '</td></tr>'
   ).join("");
-  const more = stations.length > 25 ? '<p class="hint">Showing 25 of ' + stations.length + '.</p>' : "";
+  let more = stations.length > 25 ? '<p class="hint">Showing 25 of ' + stations.length + '.</p>' : "";
+  if (stations.some((r: Json) => r.mw == null)) {
+    more += '<p class="hint">— : the station is outside the calculated area, so the map has no Mw there.</p>';
+  }
   // stations_url is relative to the page and is used as given; the query defeats the browser cache.
   byId("table_wrap").innerHTML =
     '<p><a href="' + stationsUrl + "?t=" + Date.now() + '">Download station table</a></p>' +

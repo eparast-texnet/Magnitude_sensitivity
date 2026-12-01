@@ -303,11 +303,27 @@ def _plan_title(view_mode, depth_m, k_sta):
     )
 
 
+def _beyond_axis(value, axis):
+    """True when a coordinate lies more than half a cell past either end of a grid axis."""
+    if len(axis) < 2:
+        return False
+    low = axis[0] - (axis[1] - axis[0]) / 2.0
+    high = axis[-1] + (axis[-1] - axis[-2]) / 2.0
+    return value < low or value > high
+
+
 def _station_mw(combo, x_axis, y_axis, stations):
-    """Mw at each station: its grid cell, or the nearest cell that has a value."""
+    """Mw at each station: its grid cell, or the nearest cell that has a value.
+
+    A station beyond the grid (possible when the area filter is off) gets None:
+    the grid has no value there, and the nearest edge cell is not its Mw.
+    """
     mw_at = []
     finite_cells = np.argwhere(np.isfinite(combo))
     for i_sta in range(len(stations)):
+        if _beyond_axis(stations[i_sta, 0], x_axis) or _beyond_axis(stations[i_sta, 1], y_axis):
+            mw_at.append(None)
+            continue
         ix = int(np.argmin(np.abs(x_axis - stations[i_sta, 0])))
         iy = int(np.argmin(np.abs(y_axis - stations[i_sta, 1])))
         if not np.isfinite(combo[iy, ix]) and finite_cells.size:
@@ -505,8 +521,8 @@ def _restate_station_table(table_path, mw_at):
     noise_col = header.index("u_m_s")
     rows = []
     for line, mw in zip(body, mw_at):
-        line[mw_col] = mw
-        rows.append({"name": line[0], "noise": float(line[noise_col]), "mw": float(mw)})
+        line[mw_col] = "" if mw is None else mw
+        rows.append({"name": line[0], "noise": float(line[noise_col]), "mw": None if mw is None else float(mw)})
     with table_path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(header)
