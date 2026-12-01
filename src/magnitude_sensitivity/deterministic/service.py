@@ -227,9 +227,10 @@ def compute_case(payload):
     depths = np.array([depth_m], dtype=float)
     iso_mw = None
     if view_mode == "3d":
-        depths, depth_notes = depth_nodes(
-            _num(payload, "z_min"), _num(payload, "z_max"), _num(payload, "dz")
-        )
+        dz = _num(payload, "dz")
+        if dz <= 0:
+            raise ValueError("Depth step must be positive.")
+        depths, depth_notes = depth_nodes(_num(payload, "z_min"), _num(payload, "z_max"), dz)
         notes.extend(depth_notes)
         if not np.any(np.abs(depths - depth_m) <= 1.0):
             depths = np.sort(np.append(depths, depth_m))

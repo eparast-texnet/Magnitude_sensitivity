@@ -99,6 +99,10 @@ def test_input_errors_are_readable(client):
     answer = client.post("/api/deterministic/run", json=dict(DET_DEFAULTS, Vp=-1))
     assert answer.status_code == 400
     assert answer.json() == {"ok": False, "error": "Vp must be positive."}
+    for dz in (0, -500):
+        answer = client.post("/api/deterministic/run", json=dict(DET_DEFAULTS, view_mode="3d", dz=dz))
+        assert answer.status_code == 400
+        assert answer.json() == {"ok": False, "error": "Depth step must be positive."}
 
 
 def test_result_paths_cannot_leave_the_store(client):

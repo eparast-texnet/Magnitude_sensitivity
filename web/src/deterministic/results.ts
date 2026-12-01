@@ -22,7 +22,7 @@ function showStationTable(stations: Json[], depthM: number): void {
   // stations_url is relative to the page and is used as given; the query defeats the browser cache.
   byId("table_wrap").innerHTML =
     '<p><a href="' + stationsUrl + "?t=" + Date.now() + '">Download station table</a></p>' +
-    '<table><thead><tr><th>Station</th><th>u (m/s)</th><th>Mw at station (' + depthM + ' m)</th></tr></thead><tbody>' +
+    '<table><thead><tr><th>Station</th><th>u (m/s)</th><th>Mw at station (' + metres(depthM) + ' m)</th></tr></thead><tbody>' +
     rows + '</tbody></table>' + more;
 }
 
@@ -40,10 +40,17 @@ function showIsoNote(data: Json): void {
     : "No surface at Mw " + data.iso_mw + ". Choose another level.";
 }
 
-function optionList(values: (number | string)[], selected: number | string): string {
+/** Depths are shown to the metre. A coarsened depth step gives levels such as
+ * 1477.8918800354004 m; the option keeps the exact value, only the label is rounded. */
+function metres(value: number | string): string {
+  return String(Math.round(Number(value)));
+}
+
+function optionList(values: (number | string)[], selected: number | string,
+                    label: (value: number | string) => string = String): string {
   return values.map(value => {
     const on = Math.abs(Number(value) - Number(selected)) < 1e-6 ? " selected" : "";
-    return "<option value=\"" + value + "\"" + on + ">" + value + "</option>";
+    return "<option value=\"" + value + "\"" + on + ">" + label(value) + "</option>";
   }).join("");
 }
 
@@ -52,7 +59,7 @@ export function showPlots(data: Json): void {
   stationsUrl = data.stations_url;
   showStationTable(data.stations, data.depth_m);
   const three = data.stats.view_mode === "3d";
-  const depthOptions = optionList(data.depths, data.depth_m);
+  const depthOptions = optionList(data.depths, data.depth_m, metres);
   // plan_url is relative to the page ("api/deterministic/results/<id>/mw.png") and is used as given.
   let html = '<div class="plot-block"><label for="result_depth">Depth (m)</label><select id="result_depth">' +
     depthOptions + '</select><img id="plan_img" alt="Plan view" src="' + data.plan_url + "?t=" + Date.now() + '">' +
