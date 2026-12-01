@@ -9,8 +9,10 @@ See LICENSE and CITATION.cff.
 
 import csv
 import json
+import os
 import re
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -537,15 +539,34 @@ def _restate_station_table(table_path, mw_at):
     for line, mw in zip(body, mw_at):
         line[mw_col] = "" if mw is None else mw
         rows.append({"name": line[0], "noise": float(line[noise_col]), "mw": None if mw is None else float(mw)})
-    with table_path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(header)
-        writer.writerows(body)
+    _write_csv_whole(table_path, [header] + body)
     return rows
 
 
+def _write_csv_whole(path, lines, tries=10):
+    """Write a CSV beside `path`, then swap it in.
+
+    A download running at the same moment gets the old table or the new one,
+    never half of one. On Windows the swap fails while a download still holds
+    the file open; it is retried briefly and, as a last resort, the table is
+    written in place as before.
+    """
+    partial = path.with_name(path.name + ".partial")
+    with partial.open("w", newline="", encoding="utf-8") as handle:
+        csv.writer(handle).writerows(lines)
+    for attempt in range(tries):
+        try:
+            os.replace(partial, path)
+            return
+        except PermissionError:
+            time.sleep(0.02 * (attempt + 1))
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        csv.writer(handle).writerows(lines)
+    partial.unlink(missing_ok=True)
+
+
 def update_view(payload, store):
-    view = _stored_view(store, payload.get("run_id"), abs(float(payload.get("depth"))))
+    view = _stored_view(store, payload.get("run_id"), abs(_num(payload, "depth")))
     folder = view["folder"]
     stored = view["stored"]
     meta = view["meta"]
@@ -563,7 +584,7 @@ def update_view(payload, store):
     mesh = None
     iso_mw = None
     if view_mode == "3d":
-        iso_mw = float(payload.get("iso_mw"))
+        iso_mw = _num(payload, "iso_mw")
         triangles = isosurface_triangles(
             view["volume"], iso_mw,
             stored["x_axis"] / 1000.0,

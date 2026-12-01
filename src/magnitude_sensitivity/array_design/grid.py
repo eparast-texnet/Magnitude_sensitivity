@@ -4,6 +4,8 @@ Use or modification of this software must cite this repository.
 See LICENSE and CITATION.cff.
 """
 
+import math
+
 import numpy as np
 
 MAX_CELLS = 25000
@@ -13,9 +15,12 @@ MAX_ITERS = 200
 def _num(payload, key):
     value = payload.get(key)
     try:
-        return float(value)
+        number = float(value)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{key} must be a number.") from exc
+    if not math.isfinite(number):
+        raise ValueError(f"{key} must be a finite number.")
+    return number
 
 
 def axis_nodes(lo, hi, step):

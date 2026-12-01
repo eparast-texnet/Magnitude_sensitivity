@@ -20,9 +20,12 @@ from .scoring import (
 
 
 MAX_JOBS = 200
+# Searches that may run at the same time. Each one keeps a CPU busy.
+MAX_RUNNING = 2
 
 _jobs = {}
 _job_lock = threading.Lock()
+_running = threading.BoundedSemaphore(MAX_RUNNING)
 
 
 def _set_job(job_id, **fields):
@@ -177,6 +180,8 @@ def _optimize_worker(job_id, prep):
     except Exception as exc:
         traceback.print_exc()
         _set_job(job_id, state="error", ok=False, error=str(exc))
+    finally:
+        _running.release()
 
 
 def start_optimize(payload, seed=None, background=True):
@@ -233,6 +238,10 @@ def start_optimize(payload, seed=None, background=True):
             "north": payload.get("north"),
         },
     }
+    if not _running.acquire(blocking=False):
+        raise ValueError(
+            f"{MAX_RUNNING} station searches are already running. Try again when one finishes."
+        )
     job_id = uuid.uuid4().hex
     with _job_lock:
         # Finished jobs are kept for polling; the oldest go first once the store is full.
@@ -244,7 +253,11 @@ def start_optimize(payload, seed=None, background=True):
             "ok": True, "state": "running", "step": 0, "total": iterations, "accepted": 0, "ratio": None,
         }
     if background:
-        threading.Thread(target=_optimize_worker, args=(job_id, prepared), daemon=True).start()
+        try:
+            threading.Thread(target=_optimize_worker, args=(job_id, prepared), daemon=True).start()
+        except BaseException:
+            _running.release()
+            raise
     else:
         _optimize_worker(job_id, prepared)
     return {"ok": True, "job": job_id, "total": iterations}

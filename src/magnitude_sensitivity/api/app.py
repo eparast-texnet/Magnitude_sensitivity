@@ -12,17 +12,21 @@ import time
 import traceback
 from pathlib import Path
 
-from fastapi import Body, FastAPI, Request
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from ..array_design import design, optimizer, sensitivity, shapefile, volume
 from ..deterministic import service
+from . import models
+from .models import as_payload
 
 STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
 SECRET_HEADER = "x-magsens-secret"
 RESULT_TTL_SECONDS = 24 * 3600
 CLEAN_EVERY_SECONDS = 600
+SERVER_ERROR = "Something went wrong on the server. The details are in the server log."
 
 
 def _json(payload, status=200):
@@ -36,12 +40,32 @@ def _json(payload, status=200):
 
 
 def _answer(work, *args):
-    """Run one calculation. A problem with the inputs comes back as a readable 400."""
+    """Run one calculation.
+
+    The services report a problem with the inputs as ValueError, which comes back
+    as a readable 400. Anything else is a fault in the server: a 500 whose details
+    go to the server log, not to the page.
+    """
     try:
         return _json(work(*args))
-    except Exception as exc:
-        traceback.print_exc()
+    except ValueError as exc:
         return _json({"ok": False, "error": str(exc)}, 400)
+    except Exception:
+        traceback.print_exc()
+        return _json({"ok": False, "error": SERVER_ERROR}, 500)
+
+
+def _validation_message(exc):
+    """First problem of a request that does not have the documented shape, in words."""
+    errors = exc.errors()
+    if not errors:
+        return "The request is not valid."
+    first = errors[0]
+    where = ".".join(str(part) for part in first.get("loc", ()) if part != "body")
+    what = str(first.get("msg") or "is not valid")
+    if where:
+        return f"The request is not valid: {where}: {what}."
+    return f"The request is not valid: {what}."
 
 
 class _Cleaner:
@@ -68,20 +92,36 @@ class _Cleaner:
                 pass
 
 
-def create_app(data_dir, secret=None, static_dir=STATIC_DIR):
+def create_app(data_dir, secret=None, static_dir=STATIC_DIR, docs=None):
     """Build the application.
 
     `data_dir` holds stored runs. `secret`, when set, must arrive in the
     X-MagSens-Secret header of every request (used when a portal proxies the tool).
+    `docs` serves the API reference at /docs and /openapi.json; by default only
+    when the tool runs on its own (no secret), never behind the portal.
     """
+    if docs is None:
+        docs = not secret
     results = Path(data_dir) / "results"
     results.mkdir(parents=True, exist_ok=True)
     store = service.CaseStore(results)
     cleaner = _Cleaner(results)
     cleaner.sweep(force=True)
 
-    app = FastAPI(title="Magnitude sensitivity", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(
+        title="Magnitude sensitivity",
+        description="JSON API of the magnitude-sensitivity map and array-design tools. "
+                    "Errors come back as {\"ok\": false, \"error\": \"...\"}: 400 for a problem "
+                    "with the inputs, 500 for a fault in the server.",
+        docs_url="/docs" if docs else None,
+        redoc_url=None,
+        openapi_url="/openapi.json" if docs else None,
+    )
     app.router.redirect_slashes = False
+
+    @app.exception_handler(RequestValidationError)
+    async def bad_request(_request: Request, exc: RequestValidationError):
+        return _json({"ok": False, "error": _validation_message(exc)}, 400)
 
     if secret:
         @app.middleware("http")
@@ -96,25 +136,28 @@ def create_app(data_dir, secret=None, static_dir=STATIC_DIR):
         return _json({"ok": True})
 
     @app.post("/api/deterministic/preview")
-    def det_preview(payload: dict = Body(...)):
-        return _answer(service.preview_table, payload)
+    def det_preview(body: models.DetPreview):
+        return _answer(service.preview_table, as_payload(body))
 
     @app.post("/api/deterministic/run")
-    def det_run(payload: dict = Body(...)):
+    def det_run(body: models.DetRun):
+        payload = as_payload(body)
         cleaner.sweep()
         return _answer(service.run_case, payload, store)
 
     @app.post("/api/deterministic/view")
-    def det_view(payload: dict = Body(...)):
-        return _answer(service.update_view, payload, store)
+    def det_view(body: models.DetView):
+        return _answer(service.update_view, as_payload(body), store)
 
     @app.post("/api/deterministic/figure")
-    def det_figure(payload: dict = Body(...)):
+    def det_figure(body: models.DetFigure):
         try:
-            png, filename = service.figure_png(payload, store)
-        except Exception as exc:
-            traceback.print_exc()
+            png, filename = service.figure_png(as_payload(body), store)
+        except ValueError as exc:
             return _json({"ok": False, "error": str(exc)}, 400)
+        except Exception:
+            traceback.print_exc()
+            return _json({"ok": False, "error": SERVER_ERROR}, 500)
         return Response(png, media_type="image/png", headers={
             "Content-Disposition": f'attachment; filename="{filename}"',
             "Cache-Control": "no-store",
@@ -129,37 +172,37 @@ def create_app(data_dir, secret=None, static_dir=STATIC_DIR):
         return FileResponse(target, media_type=kind, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/array-design/run")
-    def ad_run(payload: dict = Body(...)):
-        return _answer(design.run_design, payload)
+    def ad_run(body: models.AdRun):
+        return _answer(design.run_design, as_payload(body))
 
     @app.post("/api/array-design/shapefile")
-    def ad_shapefile(payload: dict = Body(...)):
-        return _answer(shapefile.read_uploaded_shapefile, payload)
+    def ad_shapefile(body: models.AdShapefile):
+        return _answer(shapefile.read_uploaded_shapefile, as_payload(body))
 
     @app.post("/api/array-design/sensitivity")
-    def ad_sensitivity(payload: dict = Body(...)):
-        return _answer(sensitivity.run_sensitivity, payload)
+    def ad_sensitivity(body: models.AdSensitivity):
+        return _answer(sensitivity.run_sensitivity, as_payload(body))
 
     @app.post("/api/array-design/optimize")
-    def ad_optimize(payload: dict = Body(...)):
-        return _answer(optimizer.start_optimize, payload)
+    def ad_optimize(body: models.AdOptimize):
+        return _answer(optimizer.start_optimize, as_payload(body))
 
     @app.post("/api/array-design/volume")
-    def ad_volume(payload: dict = Body(...)):
-        return _answer(volume.run_volume, payload)
+    def ad_volume(body: models.AdVolume):
+        return _answer(volume.run_volume, as_payload(body))
 
     @app.get("/api/array-design/job")
     def ad_job(id: str = ""):
         return _json(optimizer.job_snapshot(id))
 
-    @app.api_route("/api/{rest:path}", methods=["GET", "POST"])
+    @app.api_route("/api/{rest:path}", methods=["GET", "POST"], include_in_schema=False)
     def unknown(rest: str):
         return _json({"ok": False, "error": "Unknown address."}, 404)
 
     if Path(static_dir).is_dir() and (Path(static_dir) / "index.html").is_file():
         app.mount("/", StaticFiles(directory=static_dir, html=True), name="pages")
     else:
-        @app.get("/")
+        @app.get("/", include_in_schema=False)
         def missing_pages():
             return Response(
                 "The web pages are not built. Run npm install and npm run build in the web folder.",
