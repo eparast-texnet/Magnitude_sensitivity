@@ -1,6 +1,5 @@
 __pycache__/
 *.pyc
-v9_web/results/
 magsens_venv/
 *.egg-info/
 .pytest_cache/
