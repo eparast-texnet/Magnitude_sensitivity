@@ -25,6 +25,8 @@ def mo_prefactor(u_values, rho, vp, vs, q_factor, k_stress, delta_sigma):
 def combined_mw(stations, depth_m, x_axis, y_axis, k_sta, prefactor):
     xx, yy = np.meshgrid(x_axis, y_axis)
     n_sta = len(stations)
+    if n_sta == 0:
+        raise ValueError("There are no stations to combine.")
     diff = stations[:, None, :] - stations[None, :, :]
     nearest = np.argsort(np.sqrt(np.sum(diff * diff, axis=2)), axis=0)
     mw_all = np.empty((n_sta, xx.shape[0], xx.shape[1]), dtype=float)
@@ -39,7 +41,10 @@ def combined_mw(stations, depth_m, x_axis, y_axis, k_sta, prefactor):
         moment = prefactor[i_sta] * (radius ** 3)
         mw_all[i_sta] = (2.0 / 3.0) * np.log10(moment) - 6.03
     k_use = min(int(k_sta), n_sta)
-    grouped = np.empty_like(mw_all)
+    # Running minimum over the station groups: the same values as stacking every
+    # group and taking np.min(axis=0), without a second station-by-grid array.
+    combined = None
     for i_sta in range(n_sta):
-        grouped[i_sta] = np.max(mw_all[nearest[:k_use, i_sta]], axis=0)
-    return np.min(grouped, axis=0)
+        grouped = np.max(mw_all[nearest[:k_use, i_sta]], axis=0)
+        combined = grouped if combined is None else np.minimum(combined, grouped)
+    return combined
