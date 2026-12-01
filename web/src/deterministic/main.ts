@@ -173,15 +173,6 @@ byId("form").addEventListener("submit", async (ev) => {
       '. Grid: ' + s.nx + ' × ' + s.ny +
       '. Mw ' + s.mw_min.toFixed(2) + ' to ' + s.mw_max.toFixed(2) +
       ' (median ' + s.mw_median.toFixed(2) + ').' + depthNote + '</p>';
-    const rows = data.stations.slice(0, 25).map((r: Json) =>
-      '<tr><td>' + r.name + '</td><td>' + r.noise.toExponential(2) + '</td><td>' + r.mw.toFixed(2) + '</td></tr>'
-    ).join("");
-    const more = data.stations.length > 25 ? '<p class="hint">Showing 25 of ' + data.stations.length + '.</p>' : "";
-    // stations_url is relative to the page and is used as given.
-    byId("table_wrap").innerHTML =
-      '<p><a href="' + data.stations_url + '">Download station table</a></p>' +
-      '<table><thead><tr><th>Station</th><th>u (m/s)</th><th>Mw at station</th></tr></thead><tbody>' +
-      rows + '</tbody></table>' + more;
     byId("log").textContent = data.log;
     setStatus("Finished.");
   } catch (err) {

@@ -50,6 +50,23 @@ def test_deterministic_run_view_and_files(client):
     assert view["stats"] == golden["view_3000"]["stats"]
 
 
+def test_deterministic_view_restates_station_table(client):
+    run = client.post("/api/deterministic/run", json=DET_DEFAULTS).json()
+    original_csv = client.get(run["stations_url"]).text
+
+    deeper = client.post("/api/deterministic/view", json={"run_id": run["run_id"], "depth": 8000}).json()
+    assert [r["name"] for r in deeper["stations"]] == [r["name"] for r in run["stations"]]
+    assert [r["noise"] for r in deeper["stations"]] == [r["noise"] for r in run["stations"]]
+    assert all(d["mw"] > r["mw"] for d, r in zip(deeper["stations"], run["stations"]))
+    assert client.get(run["stations_url"]).text != original_csv
+
+    back = client.post(
+        "/api/deterministic/view", json={"run_id": run["run_id"], "depth": run["depth_m"]}
+    ).json()
+    assert back["stations"] == run["stations"]
+    assert client.get(run["stations_url"]).text == original_csv
+
+
 def test_deterministic_figure_download(client, monkeypatch):
     run = client.post("/api/deterministic/run", json=DET_DEFAULTS).json()
     original = service.figure_png

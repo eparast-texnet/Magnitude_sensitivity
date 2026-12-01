@@ -6,6 +6,20 @@ import { saveBlob } from "../shared/png-export";
 import { byId, explainFetch, setStatus } from "./dom";
 
 let currentRun: string | null = null;
+let stationsUrl = "";
+
+/** The "Stations in the area" table: Mw at each station for the depth on show. */
+function showStationTable(stations: Json[], depthM: number): void {
+  const rows = stations.slice(0, 25).map((r: Json) =>
+    '<tr><td>' + r.name + '</td><td>' + r.noise.toExponential(2) + '</td><td>' + r.mw.toFixed(2) + '</td></tr>'
+  ).join("");
+  const more = stations.length > 25 ? '<p class="hint">Showing 25 of ' + stations.length + '.</p>' : "";
+  // stations_url is relative to the page and is used as given; the query defeats the browser cache.
+  byId("table_wrap").innerHTML =
+    '<p><a href="' + stationsUrl + "?t=" + Date.now() + '">Download station table</a></p>' +
+    '<table><thead><tr><th>Station</th><th>u (m/s)</th><th>Mw at station (' + depthM + ' m)</th></tr></thead><tbody>' +
+    rows + '</tbody></table>' + more;
+}
 
 function optionList(values: (number | string)[], selected: number | string): string {
   return values.map(value => {
@@ -16,6 +30,8 @@ function optionList(values: (number | string)[], selected: number | string): str
 
 export function showPlots(data: Json): void {
   currentRun = data.run_id;
+  stationsUrl = data.stations_url;
+  showStationTable(data.stations, data.depth_m);
   const three = data.stats.view_mode === "3d";
   const depthOptions = optionList(data.depths, data.depth_m);
   // plan_url is relative to the page ("api/deterministic/results/<id>/mw.png") and is used as given.
@@ -90,6 +106,7 @@ async function refreshView(): Promise<void> {
     byId<HTMLImageElement>("plan_img").src = data.plan_url + "?t=" + Date.now();
     const view = document.getElementById("iso_view");
     if (view && data.mesh) mountIso(view, data.mesh);
+    if (data.stations) showStationTable(data.stations, data.depth_m);
     if (data.stats && data.stats.mw_min != null) {
       const line = document.querySelector("#stats .hint");
       if (line) {

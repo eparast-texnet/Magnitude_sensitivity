@@ -45,7 +45,8 @@ class PackageAdapter:
 
     def det_view(self, _run, payload):
         result = service.update_view(dict(payload, run_id=self._run_id), self.store)
-        return {k: v for k, v in result.items() if k not in ("run_id", "plan_url")}
+        # "stations" (per-station Mw at the viewed depth) was added after the original scripts.
+        return {k: v for k, v in result.items() if k not in ("run_id", "plan_url", "stations")}
 
     def ad_optimize(self, payload, seed):
         started = optimizer.start_optimize(payload, seed=seed, background=False)

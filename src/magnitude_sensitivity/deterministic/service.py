@@ -496,6 +496,24 @@ def _stored_view(store, run_id, depth_m):
     }
 
 
+def _restate_station_table(table_path, mw_at):
+    """Rewrite the Mw column of stations.csv for the depth on show; return the table rows."""
+    with table_path.open(newline="", encoding="utf-8") as handle:
+        lines = list(csv.reader(handle))
+    header, body = lines[0], lines[1:]
+    mw_col = header.index("mw")
+    noise_col = header.index("u_m_s")
+    rows = []
+    for line, mw in zip(body, mw_at):
+        line[mw_col] = mw
+        rows.append({"name": line[0], "noise": float(line[noise_col]), "mw": float(mw)})
+    with table_path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(header)
+        writer.writerows(body)
+    return rows
+
+
 def update_view(payload, store):
     view = _stored_view(store, payload.get("run_id"), abs(float(payload.get("depth"))))
     folder = view["folder"]
@@ -529,10 +547,15 @@ def update_view(payload, store):
             view["names"],
         )
     finite = combo[np.isfinite(combo)]
+    station_rows = _restate_station_table(
+        folder / "stations.csv",
+        _station_mw(combo, stored["x_axis"], stored["y_axis"], stored["stations"]),
+    )
     return {
         "ok": True,
         "run_id": folder.name,
         "plan_url": f"{RESULTS_URL}/{folder.name}/mw.png",
+        "stations": station_rows,
         "depth_m": float(view["depth_m"]),
         "depths": [float(value) for value in (depths if view_mode == "3d" else DEPTH_CHOICES)],
         "iso_mw": iso_mw,
