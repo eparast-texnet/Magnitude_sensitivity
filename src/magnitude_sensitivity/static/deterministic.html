@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Magnitude sensitivity</title>
+  <script type="module" crossorigin src="./assets/deterministic-D7PFJUCH.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-P2Xu9kJm.js">
+  <link rel="modulepreload" crossorigin href="./assets/isosurface-viewer-Du3ag5mW.js">
+  <link rel="stylesheet" crossorigin href="./assets/deterministic-hnVQI6n1.css">
+</head>
+<body>
+<header>
+  <h1>Magnitude sensitivity</h1>
+  <p>Homogeneous closed-form model.</p>
+</header>
+<main>
+  <form id="form">
+    <section>
+      <h2>Stations</h2>
+      <label for="stations_file">CSV file</label>
+      <input id="stations_file" type="file" accept=".csv,text/csv">
+      <div class="choices">
+        <label><input type="radio" name="coord_mode" value="auto" checked> Auto</label>
+        <label><input type="radio" name="coord_mode" value="latlon"> Lat / lon</label>
+        <label><input type="radio" name="coord_mode" value="utm"> Easting / northing</label>
+      </div>
+      <p id="file_info" class="hint">Columns such as latitude/longitude or easting/northing. A noise column is optional.</p>
+      <div class="actions">
+        <button type="button" class="secondary" id="example_btn">Load example square array</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Area</h2>
+      <div class="choices">
+        <label><input type="radio" name="aoi_mode" value="square" checked> Square or rectangle</label>
+        <label><input type="radio" name="aoi_mode" value="latlon"> Lat / lon box</label>
+        <label><input type="radio" name="aoi_mode" value="shapefile"> Shapefile</label>
+      </div>
+      <div id="square_fields">
+        <div class="row">
+          <div><label for="east_min">East min</label><input id="east_min" name="east_min" value="0"></div>
+          <div><label for="east_max">East max</label><input id="east_max" name="east_max" value="20"></div>
+        </div>
+        <div class="row">
+          <div><label for="north_min">North min</label><input id="north_min" name="north_min" value="0"></div>
+          <div><label for="north_max">North max</label><input id="north_max" name="north_max" value="20"></div>
+        </div>
+        <label for="area_units">Units of the corners</label>
+        <select id="area_units" name="area_units">
+          <option value="km" selected>km</option>
+          <option value="m">m</option>
+          <option value="miles">miles</option>
+        </select>
+        <p class="hint">Easting and northing. For a station file already in metres, 0 and 20 with km means 0 to 20 km.</p>
+      </div>
+      <div id="latlon_fields" hidden>
+        <div class="row">
+          <div><label for="lon_min">Longitude min</label><input id="lon_min" name="lon_min" value="-102"></div>
+          <div><label for="lon_max">Longitude max</label><input id="lon_max" name="lon_max" value="-100"></div>
+        </div>
+        <div class="row">
+          <div><label for="lat_min">Latitude min</label><input id="lat_min" name="lat_min" value="31"></div>
+          <div><label for="lat_max">Latitude max</label><input id="lat_max" name="lat_max" value="33"></div>
+        </div>
+      </div>
+      <div id="shp_fields" hidden>
+        <label for="shp_files">Shapefile parts</label>
+        <input id="shp_files" type="file" multiple accept=".shp,.shx,.dbf,.prj,.cpg,.sbn,.sbx">
+        <p class="hint">Select the .shp, .shx, .dbf, and .prj together (hold Ctrl and click each file). If you select only the .shp and the other parts are already in the project folder under the same name, those are used. Closed polygons and closed polylines are accepted. A projected .prj is converted to longitude and latitude.</p>
+      </div>
+      <div id="alpha_field" hidden>
+        <label for="overlay_alpha">Color transparency</label>
+        <input id="overlay_alpha" name="overlay_alpha" value="0.55">
+        <p class="hint">Used for a lat/lon box or a shapefile. Lower values let more of the background map show through the magnitude colors.</p>
+      </div>
+      <label><input id="clip" name="clip" type="checkbox" checked style="width:auto"> Keep only stations inside the area</label>
+      <div class="actions">
+        <button type="button" class="secondary" id="fit_btn">Fill area from the station file</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Noise</h2>
+      <div class="choices">
+        <label><input type="radio" name="noise_mode" value="constant" checked> One value for every station</label>
+        <label><input type="radio" name="noise_mode" value="column"> Column in the CSV</label>
+      </div>
+      <label for="u_dot">Amplitude threshold u (m/s)</label>
+      <input id="u_dot" name="u_dot" value="1e-8">
+      <label for="noise_column">Noise column</label>
+      <select id="noise_column" name="noise_column"></select>
+      <p class="hint">Used when “Column in the CSV” is selected. Empty or non-positive cells fall back to u. This value enters the magnitude calculation. There is no separate noise map.</p>
+    </section>
+
+    <section>
+      <h2>Velocity and source</h2>
+      <div class="row">
+        <div><label for="Vp">Vp (m/s)</label><input id="Vp" name="Vp" value="3000"></div>
+        <div><label for="Vs">Vs (m/s)</label><input id="Vs" name="Vs" value="1800"></div>
+      </div>
+      <div class="row">
+        <div><label for="rho">Density (kg/m³)</label><input id="rho" name="rho" value="2500"></div>
+        <div><label for="Q">Q</label><input id="Q" name="Q" value="140"></div>
+      </div>
+      <div class="row">
+        <div><label for="k_stress">k</label><input id="k_stress" name="k_stress" value="0.32"></div>
+        <div><label for="delta_sigma">Stress drop (Pa)</label><input id="delta_sigma" name="delta_sigma" value="1e6"></div>
+      </div>
+      <div class="choices">
+        <label><input type="radio" name="view_mode" value="2d" checked> 2D</label>
+        <label><input type="radio" name="view_mode" value="3d"> 3D</label>
+      </div>
+      <label for="depth" id="depth_label">Calculation depth (m)</label>
+      <select id="depth" name="depth">
+        <option>0</option>
+        <option>500</option>
+        <option>1000</option>
+        <option>1500</option>
+        <option selected>2000</option>
+        <option>2500</option>
+        <option>3000</option>
+        <option>4000</option>
+        <option>5000</option>
+        <option>6000</option>
+        <option>8000</option>
+        <option>10000</option>
+      </select>
+      <label for="K">K stations</label>
+      <input id="K" name="K" value="5">
+      <div id="d3_fields" hidden>
+        <div class="row">
+          <div><label for="z_min">Depth min (m)</label><input id="z_min" name="z_min" value="0"></div>
+          <div><label for="z_max">Depth max (m)</label><input id="z_max" name="z_max" value="10000"></div>
+        </div>
+        <div class="row">
+          <div><label for="dz">Depth step (m)</label><input id="dz" name="dz" value="2000"></div>
+          <div>
+            <label for="iso_mw">Isosurface Mw</label>
+            <select id="iso_mw" name="iso_mw">
+              <option>-1</option>
+              <option>-0.5</option>
+              <option>0</option>
+              <option>0.5</option>
+              <option selected>1</option>
+              <option>1.5</option>
+              <option>2</option>
+              <option>2.5</option>
+              <option>3</option>
+              <option>3.5</option>
+              <option>4</option>
+            </select>
+          </div>
+        </div>
+        <label><input type="checkbox" id="cross_sections" name="cross_sections" checked> Midpoint cross-sections</label>
+        <p class="hint">Draws an east–west slice under the map and a north–south slice on the right, both through the middle of the area. Depth increases away from the map. Dashed lines mark the slices and the plan-view depth.</p>
+        <p class="hint">The volume uses the same magnitude equation at each depth. The plan view is on top and the isosurface is below it. Drag the surface to rotate it. Depth increases downward.</p>
+      </div>
+      <p class="hint" id="d2_hint">One map at this depth. F = 4/(3π). Stress drop of 1e6 Pa is 1 MPa. Same homogeneous equations as v9.</p>
+    </section>
+
+    <section>
+      <h2>Grid and map</h2>
+      <div class="row">
+        <div><label for="grid_spacing_m">Grid spacing (m)</label><input id="grid_spacing_m" name="grid_spacing_m" value="2000"></div>
+        <div><label for="utm_zone">UTM zone</label><input id="utm_zone" name="utm_zone" value="13"></div>
+      </div>
+      <div class="row3">
+        <div>
+          <label for="utm_letter">Zone letter</label>
+          <input id="utm_letter" name="utm_letter" value="R" maxlength="1">
+        </div>
+        <div><label for="vmin">Color min Mw</label><input id="vmin" name="vmin" value="-0.5"></div>
+        <div><label for="vmax">Color max Mw</label><input id="vmax" name="vmax" value="4"></div>
+      </div>
+      <p class="hint">UTM zone is used when station positions are latitude and longitude. A very fine grid is coarsened so the run can finish.</p>
+      <div class="actions">
+        <button type="submit" id="run_btn">Run</button>
+      </div>
+      <p id="status"></p>
+    </section>
+  </form>
+
+  <div>
+    <section>
+      <h2>Result</h2>
+      <div id="maps" class="maps"></div>
+      <div id="stats"></div>
+    </section>
+    <section>
+      <h2>Stations in the area</h2>
+      <div id="table_wrap" class="hint">Run a case to list stations.</div>
+    </section>
+    <section>
+      <h2>Log</h2>
+      <pre id="log">Waiting for a run.</pre>
+    </section>
+  </div>
+</main>
+</body>
+</html>

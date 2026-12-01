@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Array design</title>
+  <script type="module" crossorigin src="./assets/array-design-BNj_-aoZ.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-P2Xu9kJm.js">
+  <link rel="modulepreload" crossorigin href="./assets/isosurface-viewer-Du3ag5mW.js">
+  <link rel="stylesheet" crossorigin href="./assets/array-design-DkIQLK8y.css">
+</head>
+<body>
+<header>
+  <h1>Array design</h1>
+  <p>Probabilistic placement from weighted areas, with drawn exclusion zones. After a design finishes, Magnitude sensitivity maps every scenario. <a href="./" style="color:#fff">Choose another workflow</a></p>
+</header>
+<main>
+  <form id="form">
+    <section>
+      <h2>1. Area</h2>
+      <div class="choices">
+        <label><input type="radio" name="area_mode" value="map" checked> Map</label>
+        <label><input type="radio" name="area_mode" value="xy"> X–Y metres</label>
+      </div>
+      <div id="map_fields">
+        <div class="row">
+          <div><label for="west">West (longitude)</label><input id="west" value="-106.65"></div>
+          <div><label for="east">East (longitude)</label><input id="east" value="-93.51"></div>
+        </div>
+        <div class="row">
+          <div><label for="south">South (latitude)</label><input id="south" value="25.84"></div>
+          <div><label for="north">North (latitude)</label><input id="north" value="36.50"></div>
+        </div>
+        <p class="hint">The map opens on Texas, with no design box. Pan and zoom, then draw an area anywhere, or use the current view as the design area.</p>
+        <div class="actions">
+          <button type="button" class="secondary" id="use_view">Use the map view</button>
+          <button type="button" class="secondary" id="show_texas">Show Texas</button>
+        </div>
+      </div>
+      <div id="xy_fields" hidden>
+        <div class="row">
+          <div><label for="xmin">East min (m)</label><input id="xmin" value="0"></div>
+          <div><label for="xmax">East max (m)</label><input id="xmax" value="100000"></div>
+        </div>
+        <div class="row">
+          <div><label for="ymin">North min (m)</label><input id="ymin" value="0"></div>
+          <div><label for="ymax">North max (m)</label><input id="ymax" value="100000"></div>
+        </div>
+        <p class="hint">Local area with no background map. East and north are metres from your own origin.</p>
+      </div>
+      <label>Design outline</label>
+      <div class="choices">
+        <label><input type="radio" name="aoi_mode" value="box" checked> Box</label>
+        <label><input type="radio" name="aoi_mode" value="draw"> Draw points</label>
+        <label><input type="radio" name="aoi_mode" value="rectangle"> Rectangle</label>
+        <label><input type="radio" name="aoi_mode" value="shapefile"> Shapefile</label>
+      </div>
+      <div id="aoi_draw_tools" hidden>
+        <p class="hint">Choose “Draw area” and click the corners anywhere on the map, then close the area. Stations are placed only inside that outline.</p>
+        <ul id="aoi_list" class="plain"></ul>
+        <div class="actions">
+          <button type="button" class="secondary" id="close_aoi">Close area</button>
+          <button type="button" class="secondary" id="undo_aoi">Undo point</button>
+          <button type="button" class="secondary" id="clear_aoi">Clear area</button>
+        </div>
+      </div>
+      <div id="aoi_rect_tools" hidden>
+        <p class="hint">Choose “Draw rectangle” and drag on the map. Stations are placed only inside that rectangle. Drag again to replace it.</p>
+        <ul id="rect_list" class="plain"></ul>
+        <div class="actions">
+          <button type="button" class="secondary" id="clear_rect">Clear rectangle</button>
+        </div>
+      </div>
+      <div id="aoi_shp_tools" hidden>
+        <label for="shp_file">Shapefile</label>
+        <input id="shp_file" type="file" accept=".shp,.shx,.dbf,.prj,.cpg,.sbn,.sbx" multiple>
+        <p class="hint">Select the .shp file. If the coordinates are projected, also select the .prj file from the same folder.</p>
+        <p id="shp_status" class="hint"></p>
+      </div>
+      <label for="spacing">Grid spacing (m)</label>
+      <input id="spacing" value="1000">
+    </section>
+    <section>
+      <h2>Focused area</h2>
+      <p class="hint">A circle or ellipse inside the design area. Median (Mw) / Max (Mw) uses only the grid points inside this shape. The colormap still covers the whole design area.</p>
+      <div class="choices">
+        <label><input type="radio" name="focus_shape" value="circle" checked> Circle</label>
+        <label><input type="radio" name="focus_shape" value="ellipse"> Ellipse</label>
+      </div>
+      <div id="focus_circle_fields">
+        <label for="focus_radius">Radius (m)</label>
+        <input id="focus_radius" value="20000">
+      </div>
+      <div id="focus_ellipse_fields" hidden>
+        <div class="row">
+          <div><label for="focus_rx">East radius (m)</label><input id="focus_rx" value="30000"></div>
+          <div><label for="focus_ry">North radius (m)</label><input id="focus_ry" value="15000"></div>
+        </div>
+        <label for="focus_rotation">Rotation (degrees from east)</label>
+        <input id="focus_rotation" value="0">
+      </div>
+      <p class="hint">Choose “Focus area”, then click the center. Change the radii to resize it. Until a center is set, Median / Max uses the area outline, or the whole design grid when there is no outline.</p>
+      <ul id="focus_list" class="plain"></ul>
+      <div class="actions">
+        <button type="button" class="secondary" id="clear_focus">Clear focused area</button>
+      </div>
+    </section>
+    <section>
+      <h2>2. Weighting</h2>
+      <div class="row">
+        <div><label for="sigma">Sigma (m)</label><input id="sigma" value="15000"></div>
+        <div><label for="amplitude">Weight</label><input id="amplitude" value="3"></div>
+      </div>
+      <p class="hint">Choose “Add weight”, then click the map. Higher weight and a wider sigma pull more stations toward that place.</p>
+      <ul id="weight_list" class="plain"></ul>
+      <div class="actions">
+        <button type="button" class="secondary" id="example_btn">Example weights</button>
+        <button type="button" class="secondary" id="clear_weights">Clear weights</button>
+      </div>
+    </section>
+    <section>
+      <h2>3. Criteria</h2>
+      <label for="min_azimuth">Minimum azimuthal coverage (degrees)</label>
+      <input id="min_azimuth" value="180">
+      <label for="target_mw">Target median Mw</label>
+      <input id="target_mw" value="1" disabled>
+      <p class="hint">Azimuthal coverage is 360° minus the largest gap around the center of the weights. Layouts are ranked by that coverage. Magnitude sensitivity then reports Median (Mw) and Max (Mw) inside the area outline (the whole design grid when there is no outline), and only inside the focused area when one is set. The best scenario is the lowest maximum, then the lowest median. Brush masks and weights are used only to place stations. Designs that could not place every new station are ranked after the complete ones.</p>
+    </section>
+    <section>
+      <h2>4. Masked zones</h2>
+      <div class="row">
+        <div><label for="brush">Brush thickness (m)</label><input id="brush" type="number" min="50" step="50" value="10000"></div>
+        <div><label for="brush_range">Adjust</label><input id="brush_range" type="range" min="100" max="80000" step="100" value="10000"></div>
+      </div>
+      <p class="hint">Choose “Brush mask” and drag across the view. Stations are not placed under the brush. Change the thickness before the next stroke.</p>
+      <ul id="mask_list" class="plain"></ul>
+      <div class="actions">
+        <button type="button" class="secondary" id="undo_stroke">Undo stroke</button>
+        <button type="button" class="secondary" id="clear_masks">Clear zones</button>
+      </div>
+    </section>
+    <section>
+      <h2>5. Stations</h2>
+      <div class="row">
+        <div><label for="n_new">New stations</label><input id="n_new" value="5"></div>
+        <div><label for="min_distance">Minimum spacing (m)</label><input id="min_distance" value="4000"></div>
+      </div>
+      <div class="row">
+        <div><label for="n_iter">Designs to try</label><input id="n_iter" value="20"></div>
+        <div><label for="seed">Random seed</label><input id="seed" value=""></div>
+      </div>
+      <p class="hint">Click “Fixed station” to place one, or upload a CSV. On the map the file needs latitude and longitude. In X–Y mode it needs east and north in metres. A two-column file with no header is read in that same order. New stations keep the minimum spacing from these fixed stations and from each other.</p>
+      <label for="station_csv">Station file</label>
+      <input id="station_csv" type="file" accept=".csv,.txt,text/csv">
+      <ul id="fixed_list" class="plain"></ul>
+      <div class="actions">
+        <button type="button" class="secondary" id="clear_fixed">Clear fixed stations</button>
+      </div>
+    </section>
+    <section>
+      <label for="project_name">Project name</label>
+      <input id="project_name" value="" placeholder="Untitled project">
+      <div class="actions">
+        <button type="submit" id="run_btn">Run designs</button>
+        <button type="button" id="sens_open" hidden>Magnitude sensitivity</button>
+        <button type="button" class="secondary" id="save_project">Save project</button>
+        <button type="button" class="secondary" id="load_project">Load project</button>
+        <input id="project_file" type="file" accept="application/json,.json" hidden>
+      </div>
+      <p id="status"></p>
+    </section>
+  </form>
+  <div>
+    <section>
+      <h2>View</h2>
+      <div class="choices" id="tools">
+        <label><input type="radio" name="tool" value="weight" checked> Add weight</label>
+        <label id="aoi_tool_label" hidden><input type="radio" name="tool" value="aoi"> Draw area</label>
+        <label id="rect_tool_label" hidden><input type="radio" name="tool" value="rect"> Draw rectangle</label>
+        <label><input type="radio" name="tool" value="focus"> Focus area</label>
+        <label><input type="radio" name="tool" value="mask"> Brush mask</label>
+        <label><input type="radio" name="tool" value="fixed"> Fixed station</label>
+      </div>
+      <div class="choices" id="basemap_choices">
+        <label><input type="radio" name="basemap" value="street" checked> Street map</label>
+        <label><input type="radio" name="basemap" value="satellite"> Satellite</label>
+      </div>
+      <div class="choices" id="overlay_toggles">
+        <label><input type="checkbox" id="show_mask" checked> Masked areas</label>
+        <label><input type="checkbox" id="show_weight" checked> Weighted areas</label>
+      </div>
+      <div id="plot_bar" hidden>
+        <label for="scenario_pick">Scenario</label>
+        <select id="scenario_pick"></select>
+      </div>
+      <div id="view_stage">
+        <div id="mw_badge" hidden></div>
+        <div id="mw_scale" hidden>
+          <div class="cap">Mw</div>
+          <div class="body"><canvas id="mw_bar" width="16" height="168"></canvas><div id="mw_ticks"></div></div>
+        </div>
+        <div id="geo_wrap"><div id="geo_map"></div></div>
+        <div id="xy_wrap" hidden><canvas id="map" width="720" height="720"></canvas></div>
+        <div id="plan_north" aria-hidden="true"><div>N</div><div class="shaft"></div></div>
+        <div id="plan_scale" aria-hidden="true"><span>1 km</span><div class="bar"></div></div>
+      </div>
+      <p id="view_hint" class="hint"></p>
+      <div class="actions">
+        <button type="button" class="secondary" id="download_map">Download map (1200 dpi)</button>
+      </div>
+    </section>
+    <section>
+      <h2>Designs</h2>
+      <label for="design_pick">Show design</label>
+      <select id="design_pick"></select>
+      <div id="stats" class="hint"></div>
+      <div id="table_wrap" class="hint">Run a design to compare azimuthal coverage.</div>
+      <div class="actions">
+        <button type="button" class="secondary" id="export_design" hidden>Export selected design</button>
+      </div>
+      <div id="optimize_box" hidden>
+        <h2>Improve selected stations</h2>
+        <p class="hint">Choose 1 or 2 proposed stations (S01, S02, …). Each try moves those stations only inside the search radius of where this design placed them, and only onto ground the outline and brush masks left open. A move is kept when the maximum Mw falls, then when the median falls. Fixed stations stay in place, and the minimum spacing still applies.</p>
+        <div id="move_list"></div>
+        <div class="row">
+          <div><label for="opt_iter">Iterations</label><input id="opt_iter" value="100"></div>
+          <div><label for="opt_radius">Search radius (m)</label><input id="opt_radius" value="" placeholder="minimum spacing"></div>
+        </div>
+        <div class="actions">
+          <button type="button" id="opt_btn">Optimize selected stations</button>
+        </div>
+        <p id="opt_status" class="hint"></p>
+      </div>
+    </section>
+    <section>
+      <h2>3D isosurface</h2>
+      <p class="hint">One magnitude surface for the selected design, drawn the same way as the deterministic tool. Depth increases downward. Drag to rotate, scroll to zoom, and Shift-drag to pan.</p>
+      <label for="iso_mw">Isosurface Mw</label>
+      <select id="iso_mw"></select>
+      <div class="actions">
+        <button type="button" class="secondary" id="iso_btn">Show 3D isosurface</button>
+        <button type="button" class="secondary" id="download_iso">Download 3D (1200 dpi)</button>
+      </div>
+      <p id="iso_status" class="hint"></p>
+      <div id="iso_view"></div>
+    </section>
+    <section>
+      <h2>Log</h2>
+      <pre id="log">The map opens on Texas. Draw an area anywhere on the map, then run.</pre>
+    </section>
+  </div>
+</main>
+<div id="sens_modal" hidden>
+  <div class="card">
+    <h2>Magnitude sensitivity</h2>
+    <p class="hint">These settings are applied to every station layout. Masks and weights are used only while placing stations. The magnitude map covers the whole design grid, including the masked areas. Median (Mw) / Max (Mw) count only the grid points inside the area outline.</p>
+    <label for="sens_u">Noise amplitude u (m/s)</label>
+    <input id="sens_u" value="1e-8">
+    <div class="row">
+      <div><label for="sens_vp">Vp (m/s)</label><input id="sens_vp" value="3000"></div>
+      <div><label for="sens_vs">Vs (m/s)</label><input id="sens_vs" value="1800"></div>
+    </div>
+    <div class="row">
+      <div><label for="sens_rho">Density (kg/m³)</label><input id="sens_rho" value="2500"></div>
+      <div><label for="sens_q">Q</label><input id="sens_q" value="140"></div>
+    </div>
+    <div class="row">
+      <div><label for="sens_k">k</label><input id="sens_k" value="0.32"></div>
+      <div><label for="sens_stress">Stress drop (Pa)</label><input id="sens_stress" value="1e6"></div>
+    </div>
+    <div class="row">
+      <div>
+        <label for="sens_depth">Depth (m)</label>
+        <select id="sens_depth">
+          <option>0</option><option>500</option><option>1000</option><option>1500</option>
+          <option selected>2000</option><option>2500</option><option>3000</option>
+          <option>4000</option><option>5000</option><option>6000</option><option>8000</option><option>10000</option>
+        </select>
+      </div>
+      <div><label for="sens_ksta">K stations</label><input id="sens_ksta" value="5"></div>
+    </div>
+    <div class="actions">
+      <button type="button" id="run_scenarios">Run all scenarios</button>
+      <button type="button" class="secondary" id="sens_close">Close</button>
+    </div>
+    <p id="sens_status" class="hint"></p>
+  </div>
+</div>
+</body>
+</html>

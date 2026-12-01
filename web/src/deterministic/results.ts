@@ -1,0 +1,105 @@
+// Result panel of the deterministic page: plan image, 3D surface, downloads.
+
+import { Json, ROUTES, postForPng, postJson } from "../shared/api";
+import { isoExporter, mountIso } from "../shared/isosurface-viewer";
+import { saveBlob } from "../shared/png-export";
+import { byId, explainFetch, setStatus } from "./dom";
+
+let currentRun: string | null = null;
+
+function optionList(values: (number | string)[], selected: number | string): string {
+  return values.map(value => {
+    const on = Math.abs(Number(value) - Number(selected)) < 1e-6 ? " selected" : "";
+    return "<option value=\"" + value + "\"" + on + ">" + value + "</option>";
+  }).join("");
+}
+
+export function showPlots(data: Json): void {
+  currentRun = data.run_id;
+  const three = data.stats.view_mode === "3d";
+  const depthOptions = optionList(data.depths, data.depth_m);
+  // plan_url is relative to the page ("api/deterministic/results/<id>/mw.png") and is used as given.
+  let html = '<div class="plot-block"><label for="result_depth">Depth (m)</label><select id="result_depth">' +
+    depthOptions + '</select><img id="plan_img" alt="Plan view" src="' + data.plan_url + "?t=" + Date.now() + '">' +
+    '<div class="actions"><button type="button" class="secondary" id="download_plan">Download plan (1200 dpi)</button></div></div>';
+  if (three) {
+    html += '<div class="plot-block"><label for="result_iso">Isosurface Mw</label><select id="result_iso">' +
+      optionList(data.iso_levels, data.iso_mw) + '</select><div id="iso_view"></div>' +
+      '<div class="actions"><button type="button" class="secondary" id="download_iso">Download 3D (1200 dpi)</button></div></div>';
+  }
+  byId("maps").innerHTML = html;
+  byId("result_depth").addEventListener("change", refreshView);
+  byId("download_plan").addEventListener("click", downloadPlan);
+  if (three) {
+    byId("result_iso").addEventListener("change", refreshView);
+    mountIso(byId("iso_view"), data.mesh);
+    byId("download_iso").addEventListener("click", downloadIso);
+  }
+}
+
+async function downloadPlan(): Promise<void> {
+  if (!currentRun) return;
+  const btn = byId<HTMLButtonElement>("download_plan");
+  btn.disabled = true;
+  setStatus("Preparing the 1200 dpi plan…");
+  try {
+    const body = { run_id: currentRun, depth: byId<HTMLSelectElement>("result_depth").value };
+    const blob = await postForPng(ROUTES.deterministic.figure, body, "Could not build the figure");
+    saveBlob(blob, "magnitude_sensitivity_1200dpi.png");
+    setStatus("Plan figure downloaded at 1200 dpi.");
+  } catch (err) {
+    setStatus(explainFetch(err), true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function downloadIso(): Promise<void> {
+  const view = document.getElementById("iso_view");
+  const btn = byId<HTMLButtonElement>("download_iso");
+  const exporter = isoExporter(view);
+  if (!view || !exporter) {
+    setStatus("Show the 3D surface first.", true);
+    return;
+  }
+  btn.disabled = true;
+  setStatus("Preparing the 1200 dpi 3D figure…");
+  try {
+    const exported = await exporter();
+    saveBlob(exported.blob, "magnitude_isosurface_1200dpi.png");
+    setStatus(exported.dpi >= 1200
+      ? "3D figure downloaded at 1200 dpi."
+      : "3D figure downloaded at " + exported.dpi + " dpi, the highest this graphics card can draw.");
+  } catch (err) {
+    setStatus(explainFetch(err), true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function refreshView(): Promise<void> {
+  const body: { run_id: string | null; depth: string; iso_mw?: string } = {
+    run_id: currentRun,
+    depth: byId<HTMLSelectElement>("result_depth").value
+  };
+  const iso = document.getElementById("result_iso") as HTMLSelectElement | null;
+  if (iso) body.iso_mw = iso.value;
+  setStatus("Updating the figure…");
+  try {
+    const data = await postJson(ROUTES.deterministic.view, body, "Could not update the figure");
+    byId<HTMLImageElement>("plan_img").src = data.plan_url + "?t=" + Date.now();
+    const view = document.getElementById("iso_view");
+    if (view && data.mesh) mountIso(view, data.mesh);
+    if (data.stats && data.stats.mw_min != null) {
+      const line = document.querySelector("#stats .hint");
+      if (line) {
+        line.textContent = (line.textContent || "").replace(/Mw [-0-9.]+ to [-0-9.]+ \(median [-0-9.]+\)/,
+          "Mw " + data.stats.mw_min.toFixed(2) + " to " + data.stats.mw_max.toFixed(2) +
+          " (median " + data.stats.mw_median.toFixed(2) + ")");
+      }
+    }
+    setStatus("Finished.");
+  } catch (err) {
+    setStatus(explainFetch(err), true);
+  }
+}

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Magnitude sensitivity</title>
+<script type="module" src="./src/menu/main.ts"></script>
+</head>
+<body>
+<header>
+  <h1>Magnitude sensitivity</h1>
+  <p>Choose a deterministic calculation or a probabilistic array design.</p>
+</header>
+<main>
+  <div class="choices">
+    <a class="card" id="pick_deterministic" href="deterministic.html">
+      <h2>Deterministic</h2>
+      <p>Open the magnitude-sensitivity page. Load a station file, set the area, and calculate Mw on that fixed array, including the 3D isosurface.</p>
+    </a>
+    <a class="card" id="pick_probabilistic" href="array-design.html">
+      <h2>Probabilistic</h2>
+      <p>Open the array-design page. Weight an area, mask zones, place candidate stations, and compare magnitude sensitivity across the layouts.</p>
+    </a>
+  </div>
+  <p id="status"></p>
+</main>
+</body>
+</html>
