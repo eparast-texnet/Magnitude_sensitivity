@@ -81,6 +81,16 @@ async function fileParts(input: HTMLInputElement): Promise<{ name: string; b64: 
   return parts;
 }
 
+// The filled box is rounded outward, so the stations on its edges stay inside it.
+function roundDown(value: number, digits: number): string {
+  const f = 10 ** digits;
+  return (Math.floor(value * f) / f).toFixed(digits);
+}
+function roundUp(value: number, digits: number): string {
+  const f = 10 ** digits;
+  return (Math.ceil(value * f) / f).toFixed(digits);
+}
+
 function setField(id: string, value: string): void {
   byId<HTMLInputElement | HTMLSelectElement>(id).value = value;
 }
@@ -156,16 +166,16 @@ byId("fit_btn").addEventListener("click", () => {
   const units = val("area_units");
   const scale = units === "km" ? 1000 : (units === "miles" ? 1609.344 : 1);
   if (ex.east_min_m != null) {
-    setField("east_min", (ex.east_min_m / scale).toFixed(3));
-    setField("east_max", (ex.east_max_m / scale).toFixed(3));
-    setField("north_min", (ex.north_min_m / scale).toFixed(3));
-    setField("north_max", (ex.north_max_m / scale).toFixed(3));
+    setField("east_min", roundDown(ex.east_min_m / scale, 3));
+    setField("east_max", roundUp(ex.east_max_m / scale, 3));
+    setField("north_min", roundDown(ex.north_min_m / scale, 3));
+    setField("north_max", roundUp(ex.north_max_m / scale, 3));
   }
   if (ex.lon_min != null) {
-    setField("lon_min", ex.lon_min.toFixed(4));
-    setField("lon_max", ex.lon_max.toFixed(4));
-    setField("lat_min", ex.lat_min.toFixed(4));
-    setField("lat_max", ex.lat_max.toFixed(4));
+    setField("lon_min", roundDown(ex.lon_min, 4));
+    setField("lon_max", roundUp(ex.lon_max, 4));
+    setField("lat_min", roundDown(ex.lat_min, 4));
+    setField("lat_max", roundUp(ex.lat_max, 4));
   }
   setStatus("Area fields filled from the station extent.");
 });
