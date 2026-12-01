@@ -67,6 +67,24 @@ def test_deterministic_view_restates_station_table(client):
     assert client.get(run["stations_url"]).text == original_csv
 
 
+def test_deterministic_3d_reports_the_volume_range(client):
+    """An isosurface level outside the volume gives no surface; the range tells the page why."""
+    payload = dict(DET_DEFAULTS, view_mode="3d", grid_spacing_m=4000, iso_mw=4)
+    run = client.post("/api/deterministic/run", json=payload).json()
+    low, high = run["volume_mw"]["min"], run["volume_mw"]["max"]
+    assert low < high < 4
+    assert run["mesh"]["empty"]
+
+    level = round((low + high) / 2, 1)
+    view = client.post("/api/deterministic/view",
+                       json={"run_id": run["run_id"], "depth": 2000, "iso_mw": level}).json()
+    assert view["volume_mw"] == run["volume_mw"]
+    assert not view["mesh"]["empty"]
+
+    flat = client.post("/api/deterministic/run", json=DET_DEFAULTS).json()
+    assert flat["volume_mw"] is None
+
+
 def test_deterministic_figure_download(client, monkeypatch):
     run = client.post("/api/deterministic/run", json=DET_DEFAULTS).json()
     original = service.figure_png

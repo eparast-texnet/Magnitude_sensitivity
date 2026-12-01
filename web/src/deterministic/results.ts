@@ -26,6 +26,20 @@ function showStationTable(stations: Json[], depthM: number): void {
     rows + '</tbody></table>' + more;
 }
 
+/** Say so when the chosen isosurface level does not cross the volume. */
+function showIsoNote(data: Json): void {
+  const note = document.getElementById("iso_msg");
+  if (!note) return;
+  const empty = !!(data.mesh && data.mesh.empty);
+  note.hidden = !empty;
+  if (!empty) return;
+  const range = data.volume_mw;
+  note.textContent = range
+    ? "No surface at Mw " + data.iso_mw + ": the volume runs from Mw " + range.min.toFixed(2) +
+      " to " + range.max.toFixed(2) + ". Choose a level in that range."
+    : "No surface at Mw " + data.iso_mw + ". Choose another level.";
+}
+
 function optionList(values: (number | string)[], selected: number | string): string {
   return values.map(value => {
     const on = Math.abs(Number(value) - Number(selected)) < 1e-6 ? " selected" : "";
@@ -45,7 +59,7 @@ export function showPlots(data: Json): void {
     '<div class="actions"><button type="button" class="secondary" id="download_plan">Download plan (1200 dpi)</button></div></div>';
   if (three) {
     html += '<div class="plot-block"><label for="result_iso">Isosurface Mw</label><select id="result_iso">' +
-      optionList(data.iso_levels, data.iso_mw) + '</select><div id="iso_view"></div>' +
+      optionList(data.iso_levels, data.iso_mw) + '</select><p id="iso_msg" class="hint" hidden></p><div id="iso_view"></div>' +
       '<div class="actions"><button type="button" class="secondary" id="download_iso">Download 3D (1200 dpi)</button></div></div>';
   }
   byId("maps").innerHTML = html;
@@ -54,6 +68,7 @@ export function showPlots(data: Json): void {
   if (three) {
     byId("result_iso").addEventListener("change", refreshView);
     mountIso(byId("iso_view"), data.mesh);
+    showIsoNote(data);
     byId("download_iso").addEventListener("click", downloadIso);
   }
 }
@@ -110,7 +125,10 @@ async function refreshView(): Promise<void> {
     const data = await postJson(ROUTES.deterministic.view, body, "Could not update the figure");
     byId<HTMLImageElement>("plan_img").src = data.plan_url + "?t=" + Date.now();
     const view = document.getElementById("iso_view");
-    if (view && data.mesh) mountIso(view, data.mesh);
+    if (view && data.mesh) {
+      mountIso(view, data.mesh);
+      showIsoNote(data);
+    }
     if (data.stations) showStationTable(data.stations, data.depth_m);
     if (data.stats && data.stats.mw_min != null) {
       const line = document.querySelector("#stats .hint");

@@ -312,6 +312,18 @@ def _beyond_axis(value, axis):
     return value < low or value > high
 
 
+def _volume_range(volume):
+    """Lowest and highest Mw in a 3D volume, so the page can say when an
+    isosurface level has no surface. None for a 2D run."""
+    if volume is None:
+        return None
+    finite = np.asarray(volume, dtype=float)
+    finite = finite[np.isfinite(finite)]
+    if finite.size == 0:
+        return None
+    return {"min": float(np.min(finite)), "max": float(np.max(finite))}
+
+
 def _station_mw(combo, x_axis, y_axis, stations):
     """Mw at each station: its grid cell, or the nearest cell that has a value.
 
@@ -445,6 +457,7 @@ def run_case(payload, store):
         "iso_mw": None if iso_mw is None else float(iso_mw),
         "iso_levels": [float(value) for value in ISO_CHOICES],
         "mesh": mesh,
+        "volume_mw": _volume_range(volume) if view_mode == "3d" else None,
         "stats": {
             "n_stations": int(len(stations)),
             "nx": int(len(x_axis)),
@@ -577,6 +590,7 @@ def update_view(payload, store):
         "iso_mw": iso_mw,
         "iso_levels": [float(value) for value in ISO_CHOICES],
         "mesh": mesh,
+        "volume_mw": _volume_range(view["volume"]) if view_mode == "3d" else None,
         "stats": {
             "view_mode": view_mode,
             "mw_min": None if finite.size == 0 else float(np.min(finite)),

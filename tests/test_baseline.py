@@ -37,8 +37,10 @@ class PackageAdapter:
         self._run_id = result["run_id"]
         folder = self.store.folder(self._run_id)
         stored = np.load(folder / "case.npz")
+        # "volume_mw" (the 3D volume's Mw range) was added after the original scripts.
         return {
-            "result": {k: v for k, v in result.items() if k not in ("run_id", "mw_url", "plan_url", "stations_url")},
+            "result": {k: v for k, v in result.items()
+                       if k not in ("run_id", "mw_url", "plan_url", "stations_url", "volume_mw")},
             "stored": {key: np.array(stored[key]) for key in stored.files},
             "meta": json.loads((folder / "case.json").read_text(encoding="utf-8")),
             "stations_csv": (folder / "stations.csv").read_text(encoding="utf-8"),
@@ -46,8 +48,9 @@ class PackageAdapter:
 
     def det_view(self, _run, payload):
         result = service.update_view(dict(payload, run_id=self._run_id), self.store)
-        # "stations" (per-station Mw at the viewed depth) was added after the original scripts.
-        return {k: v for k, v in result.items() if k not in ("run_id", "plan_url", "stations")}
+        # "stations" (per-station Mw at the viewed depth) and "volume_mw" were added
+        # after the original scripts.
+        return {k: v for k, v in result.items() if k not in ("run_id", "plan_url", "stations", "volume_mw")}
 
     def ad_optimize(self, payload, seed):
         started = optimizer.start_optimize(payload, seed=seed, background=False)
