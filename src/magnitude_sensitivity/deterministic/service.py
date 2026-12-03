@@ -21,10 +21,11 @@ import pandas as pd
 
 from ..core.isosurface import isosurface_triangles
 from ..core.physics import combined_mw, mo_prefactor
+from ..core.shells import build_shells
 from .coords import latlon_to_utm, utm_to_latlon
 from .grid import MAX_CELLS, axis_nodes, depth_nodes, limit_spacing
 from .render import render_plan_bytes, render_plan_file
-from .scene import _midpoint_sections, add_scene_overlay, pack_mesh
+from .scene import _midpoint_sections, add_scene_overlay, mesh_lonlat, pack_mesh, scene_geo
 from .shapefile import _mask_outside_rings, points_in_rings, rings_from_upload
 from .tables import _num, _unit_scale, noise_columns, read_table, station_frame
 
@@ -327,6 +328,23 @@ def _volume_range(volume):
     return {"min": float(np.min(finite)), "max": float(np.max(finite))}
 
 
+def _scene_extras(payload, mesh, volume, axes_km, vmin, vmax, geographic, zone, letter):
+    """The 3D page's additions next to the mesh: lon/lat ("geo") when the run is
+    on the map, and the nested surfaces ("shells") when the request asks for them.
+    Neither changes the mesh itself."""
+    geo = scene_geo(mesh, zone, letter) if geographic else None
+    shells = None
+    if payload.get("shells") is True:
+        shells = build_shells(
+            volume, ISO_CHOICES, *axes_km,
+            lambda triangles, level: pack_mesh(triangles, level, vmin, vmax),
+        )
+        if geographic:
+            for shell in shells:
+                shell.update(mesh_lonlat(shell, zone, letter))
+    return {"geo": geo, "shells": shells}
+
+
 def _station_mw(combo, x_axis, y_axis, stations):
     """Mw at each station: its grid cell, or the nearest cell that has a value.
 
@@ -410,12 +428,13 @@ def run_case(payload, store):
     np.savez_compressed(folder / "case.npz", **scene)
     (folder / "case.json").write_text(json.dumps(meta), encoding="utf-8")
     mesh = None
+    extras = {"geo": None, "shells": None}
     if view_mode == "3d":
-        triangles = isosurface_triangles(
-            volume, float(iso_mw), x_axis / 1000.0, y_axis / 1000.0, depths / 1000.0
-        )
+        axes_km = (x_axis / 1000.0, y_axis / 1000.0, depths / 1000.0)
+        triangles = isosurface_triangles(volume, float(iso_mw), *axes_km)
         mesh = pack_mesh(triangles, iso_mw, vmin, vmax)
         add_scene_overlay(mesh, stations, rings, zone, letter, frame["names"])
+        extras = _scene_extras(payload, mesh, volume, axes_km, vmin, vmax, geographic, zone, letter)
     sections = (
         _midpoint_sections(volume, depths, x_plot, y_plot, depth_m) if cross_sections else None
     )
@@ -460,6 +479,8 @@ def run_case(payload, store):
         "iso_mw": None if iso_mw is None else float(iso_mw),
         "iso_levels": [float(value) for value in ISO_CHOICES],
         "mesh": mesh,
+        "geo": extras["geo"],
+        "shells": extras["shells"],
         "volume_mw": _volume_range(volume) if view_mode == "3d" else None,
         "stats": {
             "n_stations": int(len(stations)),
@@ -583,19 +604,18 @@ def update_view(payload, store):
         )
     mesh = None
     iso_mw = None
+    extras = {"geo": None, "shells": None}
     if view_mode == "3d":
         iso_mw = _num(payload, "iso_mw")
-        triangles = isosurface_triangles(
-            view["volume"], iso_mw,
-            stored["x_axis"] / 1000.0,
-            stored["y_axis"] / 1000.0,
-            depths / 1000.0,
-        )
+        axes_km = (stored["x_axis"] / 1000.0, stored["y_axis"] / 1000.0, depths / 1000.0)
+        triangles = isosurface_triangles(view["volume"], iso_mw, *axes_km)
         mesh = pack_mesh(triangles, iso_mw, meta["vmin"], meta["vmax"])
-        add_scene_overlay(
-            mesh, stored["stations"], rings,
-            int(meta.get("utm_zone", 13)), str(meta.get("utm_letter") or "R"),
-            view["names"],
+        zone = int(meta.get("utm_zone", 13))
+        letter = str(meta.get("utm_letter") or "R")
+        add_scene_overlay(mesh, stored["stations"], rings, zone, letter, view["names"])
+        extras = _scene_extras(
+            payload, mesh, view["volume"], axes_km, meta["vmin"], meta["vmax"],
+            bool(meta.get("geographic")), zone, letter,
         )
     finite = combo[np.isfinite(combo)]
     station_rows = _restate_station_table(
@@ -612,6 +632,8 @@ def update_view(payload, store):
         "iso_mw": iso_mw,
         "iso_levels": [float(value) for value in ISO_CHOICES],
         "mesh": mesh,
+        "geo": extras["geo"],
+        "shells": extras["shells"],
         "volume_mw": _volume_range(view["volume"]) if view_mode == "3d" else None,
         "stats": {
             "view_mode": view_mode,

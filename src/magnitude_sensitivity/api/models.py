@@ -26,6 +26,8 @@ Point = Annotated[list[NumberLike], Field(min_length=2)]
 # checked here: checking every cell costs more than the calculation it feeds,
 # and the service's own numpy conversion rejects a cell that is not a number.
 Grid = list[list[Any]]
+# 3D views: true adds every preset isosurface level ("shells") to the response.
+Shells = Annotated[Union[StrictBool, None], Field(description="Also send the nested isosurfaces.")]
 
 
 class _Request(BaseModel):
@@ -116,12 +118,14 @@ class DetRun(DetPreview):
     grid_spacing_m: Scalar = None
     vmin: Scalar = None
     vmax: Scalar = None
+    shells: Shells = None
 
 
 class DetView(_Request):
     run_id: Scalar = None
     depth: Scalar = None
     iso_mw: Scalar = None
+    shells: Shells = None
 
 
 class DetFigure(_Request):
@@ -185,6 +189,11 @@ class AdVolume(_AdGrid):
     n_fixed: Scalar = None
     iso_mw: Scalar = None
     mode: Scalar = None
+    west: Scalar = Field(None, description="Map mode: bounds, so the 3D view can be drawn on the map.")
+    east: Scalar = None
+    south: Scalar = None
+    north: Scalar = None
+    shells: Shells = None
 
 
 class AdOptimize(_AdGrid):

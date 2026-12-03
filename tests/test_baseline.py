@@ -18,6 +18,14 @@ from magnitude_sensitivity.deterministic import render, service
 
 GOLDEN = Path(__file__).resolve().parent / "baseline" / "golden" / "baseline.json"
 
+# Added after the original scripts, next to the mesh: lon/lat for the 3D map view
+# ("geo") and the nested isosurfaces ("shells"). The mesh itself is compared as before.
+SCENE_EXTRAS = ("geo", "shells")
+
+
+def _without(result, keys):
+    return {k: v for k, v in result.items() if k not in keys}
+
 
 class PackageAdapter:
     def __init__(self, folder):
@@ -28,7 +36,7 @@ class PackageAdapter:
         self.det_preview = service.preview_table
         self.ad_run_design = design.run_design
         self.ad_run_sensitivity = sensitivity.run_sensitivity
-        self.ad_run_volume = volume.run_volume
+        self.ad_run_volume = lambda payload: _without(volume.run_volume(payload), SCENE_EXTRAS)
         self.ad_shapefile = shapefile.read_uploaded_shapefile
         self._run_id = None
 
@@ -39,8 +47,8 @@ class PackageAdapter:
         stored = np.load(folder / "case.npz")
         # "volume_mw" (the 3D volume's Mw range) was added after the original scripts.
         return {
-            "result": {k: v for k, v in result.items()
-                       if k not in ("run_id", "mw_url", "plan_url", "stations_url", "volume_mw")},
+            "result": _without(result, ("run_id", "mw_url", "plan_url", "stations_url", "volume_mw")
+                               + SCENE_EXTRAS),
             "stored": {key: np.array(stored[key]) for key in stored.files},
             "meta": json.loads((folder / "case.json").read_text(encoding="utf-8")),
             "stations_csv": (folder / "stations.csv").read_text(encoding="utf-8"),
@@ -50,7 +58,7 @@ class PackageAdapter:
         result = service.update_view(dict(payload, run_id=self._run_id), self.store)
         # "stations" (per-station Mw at the viewed depth) and "volume_mw" were added
         # after the original scripts.
-        return {k: v for k, v in result.items() if k not in ("run_id", "plan_url", "stations", "volume_mw")}
+        return _without(result, ("run_id", "plan_url", "stations", "volume_mw") + SCENE_EXTRAS)
 
     def ad_optimize(self, payload, seed):
         started = optimizer.start_optimize(payload, seed=seed, background=False)

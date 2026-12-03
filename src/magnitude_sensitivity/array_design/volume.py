@@ -11,6 +11,8 @@ import numpy as np
 
 from ..core.isosurface import isosurface_triangles
 from ..core.physics import combined_mw
+from ..core.shells import build_shells
+from .geometry import M_PER_DEG_LAT, metres_per_deg_lon
 from .grid import _display_stride
 from .scoring import _grid_inputs, _physics_from, _prefactor_for
 
@@ -68,6 +70,54 @@ def pack_mesh(triangles, iso_mw, vmin, vmax):
     return packed
 
 
+# Longitude/latitude sent to the 3D map view: 6 decimals is about 0.1 m.
+_LL_DECIMALS = 6
+
+
+def _map_frame(payload):
+    """West/south corner and metres per degree of a Map-mode design, or None.
+
+    None in XY mode, and when the request does not send the map bounds (the
+    bounds are optional: the volume itself is computed in grid metres).
+    The same local equirectangular projection as `geometry_from_payload`
+    (reference latitude halfway between south and north), run backwards.
+    """
+    if str(payload.get("mode") or "xy") != "map":
+        return None
+    keys = ("west", "east", "south", "north")
+    if any(payload.get(key) is None for key in keys):
+        return None
+    try:
+        west, east, south, north = (float(payload[key]) for key in keys)
+    except (TypeError, ValueError):
+        raise ValueError("The map bounds must be numbers.")
+    if not (west < east and south < north):
+        raise ValueError("On the map, west must be less than east and south less than north.")
+    m_lon = metres_per_deg_lon(0.5 * (south + north))
+    if m_lon < 1.0:
+        raise ValueError("That latitude cannot be projected to metres.")
+    return {"west": west, "south": south, "m_lon": m_lon}
+
+
+def _lonlat_of_km(frame, x_km, y_km):
+    x_m = np.asarray(x_km, dtype=float) * 1000.0
+    y_m = np.asarray(y_km, dtype=float) * 1000.0
+    return {
+        "lon": [round(float(value), _LL_DECIMALS) for value in frame["west"] + x_m / frame["m_lon"]],
+        "lat": [round(float(value), _LL_DECIMALS) for value in frame["south"] + y_m / M_PER_DEG_LAT],
+    }
+
+
+def _scene_geo(frame, mesh):
+    """Longitude/latitude of the mesh vertices, stations and outline. Sent next to the
+    mesh, not inside it, so the mesh stays as the original scripts made it."""
+    return {
+        "mesh": _lonlat_of_km(frame, mesh["x"], mesh["y"]),
+        "stations": _lonlat_of_km(frame, mesh["stations"]["x"], mesh["stations"]["y"]),
+        "boundary": [_lonlat_of_km(frame, ring["x"], ring["y"]) for ring in mesh["boundary"]],
+    }
+
+
 def _volume_key(stations, physics, x_axis, y_axis):
     rounded = np.round(np.asarray(stations, dtype=float), 1)
     return json.dumps({
@@ -81,6 +131,7 @@ def _volume_key(stations, physics, x_axis, y_axis):
 
 def run_volume(payload):
     x_axis, y_axis, _weight, stations, _inside = _grid_inputs(payload)
+    frame = _map_frame(payload)
     physics = _physics_from(payload)
     stride = _display_stride(y_axis.size, x_axis.size, limit=8000)
     x_s = x_axis[::stride]
@@ -140,9 +191,20 @@ def run_volume(payload):
         "x": [float(x_km[0]), float(x_km[-1]), float(x_km[-1]), float(x_km[0]), float(x_km[0])],
         "y": [float(y_km[0]), float(y_km[0]), float(y_km[-1]), float(y_km[-1]), float(y_km[0])],
     }]
+    shells = None
+    if payload.get("shells") is True:
+        shells = build_shells(
+            volume, ISO_CHOICES, x_km, y_km, z_km,
+            lambda tris, level: pack_mesh(tris, level, vmin, vmax),
+        )
+        if frame is not None:
+            for shell in shells:
+                shell.update(_lonlat_of_km(frame, shell["x"], shell["y"]))
     return {
         "ok": True,
         "mesh": mesh,
+        "geo": None if frame is None else _scene_geo(frame, mesh),
+        "shells": shells,
         "iso_mw": float(iso_mw),
         "iso_levels": [float(value) for value in ISO_CHOICES],
         "vmin": round(vmin, 3),

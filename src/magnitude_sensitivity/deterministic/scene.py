@@ -10,7 +10,10 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from .coords import latlon_to_utm
+from .coords import latlon_to_utm, utm_to_latlon
+
+# Longitude/latitude sent to the 3D map view: 6 decimals is about 0.1 m.
+_LL_DECIMALS = 6
 
 
 def _midpoint_sections(volume, depths, x_plot, y_plot, plan_depth_m):
@@ -119,3 +122,33 @@ def add_scene_overlay(mesh, stations_m, rings, zone, letter, names=None):
         })
     mesh["boundary"] = lines
     return mesh
+
+
+def _lonlat_of_km(x_km, y_km, zone, letter):
+    """UTM kilometres to rounded longitude/latitude lists, with the tool's own converter."""
+    x_km = np.asarray(x_km, dtype=float)
+    if x_km.size == 0:
+        return {"lon": [], "lat": []}
+    lon, lat = utm_to_latlon(x_km * 1000.0, np.asarray(y_km, dtype=float) * 1000.0, zone, letter)
+    return {
+        "lon": [round(float(value), _LL_DECIMALS) for value in lon],
+        "lat": [round(float(value), _LL_DECIMALS) for value in lat],
+    }
+
+
+def mesh_lonlat(mesh, zone, letter):
+    """Longitude/latitude of a packed mesh's vertices, in the order of mesh x/y."""
+    return _lonlat_of_km(mesh["x"], mesh["y"], zone, letter)
+
+
+def scene_geo(mesh, zone, letter):
+    """Longitude/latitude of everything in the 3D scene (mesh, stations, outline).
+
+    Sent next to the mesh, not inside it, so the mesh stays as the original scripts made it.
+    """
+    stations = mesh.get("stations") or {"x": [], "y": []}
+    return {
+        "mesh": mesh_lonlat(mesh, zone, letter),
+        "stations": _lonlat_of_km(stations["x"], stations["y"], zone, letter),
+        "boundary": [_lonlat_of_km(ring["x"], ring["y"], zone, letter) for ring in mesh.get("boundary") or []],
+    }
