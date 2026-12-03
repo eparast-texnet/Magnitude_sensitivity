@@ -35,6 +35,31 @@ or double-click `run_standalone.bat`. A browser page opens at `http://127.0.0.1:
 
 Background maps and the Leaflet map tiles need an internet connection. Everything else works offline.
 
+### 3D view
+
+The 3D isosurface view uses [deck.gl](https://deck.gl) (MIT licence) and needs a browser with
+WebGL 2 (any current Chrome, Edge, Firefox or Safari). It is downloaded only when a 3D view is
+first shown.
+
+- Runs with a geographic area (latitude/longitude or shapefile in the deterministic tool, Map mode
+  in array design) open on a tilted map with a basemap at the surface. **Orbit** switches to a
+  free rotation, from the side or from below. Runs without geography (square mode, XY mode) open
+  in Orbit only.
+- Depth is stretched so it reads against the map (**Depth ×**, set automatically to about a third
+  of the width); the depth labels always show true kilometres.
+- Every preset Mw level inside the run's range is drawn as a nested, see-through surface; the
+  selected level is opaque. Picking another level in the list switches without a new calculation
+  when that level is already drawn.
+- Hovering a station shows its name (and, in the deterministic tool, its Mw at the viewed depth).
+- **Download** saves a PNG at 1200 dpi, or the largest the graphics card can draw (the file name
+  says which), with the legend, scale bar, north arrow and map credit.
+
+Basemaps (choose in **Map**): USGS National Map Topo and Imagery (US public domain; the
+default), OpenStreetMap ("© OpenStreetMap contributors") and Esri World Imagery ("Tiles © Esri").
+The credit for the chosen map is always shown and exported. Tiles are loaded as images from
+`basemap.nationalmap.gov`, `*.tile.openstreetmap.org` and `server.arcgisonline.com`; without an
+internet connection the 3D view still works, without the map.
+
 ## Inside the Software Tools Portal
 
 The portal starts the same program with `--hosted` and shows its pages inside a portal page.

@@ -80,14 +80,6 @@ button:disabled { opacity: 0.55; cursor: wait; }
 .plot-block select { max-width: 240px; }
 .plot-block img { width: 100%; height: auto; display: block; margin-top: 8px; }
 #iso_view { position: relative; height: 560px; margin-top: 8px; background: #f4f7f8; border-radius: 8px; overflow: hidden; }
-#iso_view canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
-#iso_view canvas:active { cursor: grabbing; }
-#iso_note { position: absolute; right: 10px; bottom: 8px; margin: 0; color: #334; background: rgba(255,255,255,0.85); padding: 2px 6px; border-radius: 4px; }
-#north_arrow { position: absolute; top: 10px; right: 14px; width: 46px; height: 64px; pointer-events: none; }
-#north_arrow svg { width: 46px; height: 64px; display: block; overflow: visible; }
-#map_scale { position: absolute; left: 12px; bottom: 12px; pointer-events: none; background: rgba(255,255,255,0.9); border-radius: 4px; padding: 4px 8px 6px; }
-#map_scale .bar { height: 7px; border: 2px solid #1c2830; border-top: 0; }
-#map_scale span { display: block; margin-top: 2px; font-size: 12px; font-weight: 700; text-align: center; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); }
 pre {

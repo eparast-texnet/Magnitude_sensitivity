@@ -192,6 +192,8 @@ byId("form").addEventListener("submit", async (ev) => {
   byId("log").textContent = "Running…";
   try {
     const payload = formData(csvText);
+    // A 3D run also returns the nested isosurfaces, so the page can switch levels without asking again.
+    payload.shells = true;
     const mode = checkedValue("aoi_mode");
     if (mode === "shapefile") {
       const parts = await fileParts(byId<HTMLInputElement>("shp_files"));

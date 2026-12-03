@@ -1,0 +1,34 @@
+/* 3D view (deck.gl), shared by both pages. Lives inside #iso_view. */
+.s3d { display: flex; flex-direction: column; height: 100%; }
+.s3d-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 8px; background: #fff; border-bottom: 1px solid #dde4e8; font-size: 12px; }
+.s3d-toolbar label { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: 600; white-space: nowrap; }
+.s3d-toolbar input[type=range] { width: 92px; margin: 0; }
+.s3d-toolbar select { width: auto; margin: 0; padding: 2px 4px; font-size: 12px; }
+.s3d-toolbar output { min-width: 1.6em; font-variant-numeric: tabular-nums; }
+.s3d-toolbar button { margin: 0; padding: 3px 10px; font-size: 12px; }
+.s3d-group { display: inline-flex; }
+.s3d-group button { border-radius: 0; }
+.s3d-group button:first-child { border-radius: 4px 0 0 4px; }
+.s3d-group button:last-child { border-radius: 0 4px 4px 0; }
+.s3d-group button:not(.on) { background: #fff; color: #1c2830; border: 1px solid #b9c6cd; }
+.s3d-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+/* The pages style a bare `canvas` for their 2D plots (max-width, dark background): undo that here. */
+.s3d-stage canvas { cursor: grab; touch-action: none; max-width: none; background: transparent; border-radius: 0; }
+.s3d-stage canvas:active { cursor: grabbing; }
+.s3d-legend { position: absolute; top: 10px; left: 10px; z-index: 2; background: rgba(255,255,255,0.92); border-radius: 6px; padding: 6px 8px; font-size: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
+.s3d-legend-title { font-weight: 700; margin-bottom: 2px; }
+.s3d-legend-note { margin-top: 3px; color: #4a5a64; }
+.s3d-row { display: flex; align-items: center; gap: 6px; margin: 1px 0; font-weight: 400; cursor: pointer; }
+.s3d-row input { margin: 0; width: auto; }
+.s3d-row .sw { display: inline-block; width: 16px; height: 11px; border-radius: 2px; border: 1px solid rgba(0,0,0,0.25); }
+.s3d-selected { font-weight: 700; }
+.s3d-north { position: absolute; top: 10px; right: 14px; width: 46px; height: 64px; z-index: 2; pointer-events: none; }
+.s3d-north svg { width: 46px; height: 64px; display: block; overflow: visible; }
+.s3d-scale { position: absolute; left: 12px; bottom: 12px; z-index: 2; pointer-events: none; background: rgba(255,255,255,0.9); border-radius: 4px; padding: 4px 8px 6px; }
+.s3d-scale .bar { height: 7px; border: 2px solid #1c2830; border-top: 0; }
+.s3d-scale span { display: block; margin-top: 2px; font-size: 12px; font-weight: 700; text-align: center; }
+.s3d-credit { position: absolute; right: 8px; bottom: 30px; z-index: 2; font-size: 10px; color: #334; background: rgba(255,255,255,0.8); padding: 0 4px; border-radius: 3px; pointer-events: none; }
+.s3d-credit:empty { display: none; }
+.s3d-hint { position: absolute; right: 10px; bottom: 6px; z-index: 2; margin: 0; font-size: 12px; color: #334; background: rgba(255,255,255,0.85); padding: 2px 6px; border-radius: 4px; pointer-events: none; }
+.s3d-tooltip { position: absolute; z-index: 3; pointer-events: none; white-space: pre; font-size: 12px; font-weight: 600; color: #102030; background: rgba(255,255,255,0.96); border: 1px solid #cfd8dd; border-radius: 4px; padding: 3px 7px; box-shadow: 0 1px 3px rgba(0,0,0,0.15); }
+.s3d-empty { position: absolute; inset: 40% 0 auto 0; z-index: 3; margin: 0; text-align: center; color: #334; }

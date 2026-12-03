@@ -3,7 +3,7 @@
 
 import { Json, ROUTES, jobSnapshot, postJson } from "../shared/api";
 import { designCsvText } from "../shared/csv";
-import { mountIso } from "../shared/isosurface-viewer";
+import { mountIso, selectIsoLevel } from "../shared/scene3d";
 import { downloadText } from "../shared/png-export";
 import { aoiMode, byId, domain, explain, field, geoBounds, num, projectSlug, setStatus } from "./dom";
 import {
@@ -260,8 +260,11 @@ async function loadVolume(): Promise<void> {
   const design = result.designs[S.shown];
   const payload: Record<string, unknown> = Object.assign({
     x: result.x, y: result.y, weight: result.weight, area: result.area || null,
-    stations: design.stations, n_fixed: design.n_fixed
+    stations: design.stations, n_fixed: design.n_fixed,
+    // The nested isosurfaces come with the volume; Map mode also sends the bounds for the 3D map.
+    shells: true, mode: result.mode || "xy"
   }, sensPayload());
+  if (result.mode === "map" && result.bounds) Object.assign(payload, result.bounds);
   const iso = byId<HTMLSelectElement>("iso_mw");
   if (iso.value !== "") payload.iso_mw = Number(iso.value);
   try {
@@ -273,7 +276,7 @@ async function loadVolume(): Promise<void> {
       iso.dataset.ready = "1";
       fillingIso = false;
     }
-    mountIso(byId("iso_view"), data.mesh);
+    await mountIso(byId("iso_view"), data.mesh, { geo: data.geo, shells: data.shells });
     note.textContent = data.mesh.empty
       ? "No surface at Mw " + data.iso_mw + ". Choose another value."
       : "Surface at Mw " + data.iso_mw + ". Drag to rotate. Scroll to zoom.";
@@ -431,6 +434,15 @@ export function initResults(): void {
   });
   byId("iso_btn").addEventListener("click", loadVolume);
   byId("iso_mw").addEventListener("change", () => {
-    if (!fillingIso) loadVolume();
+    if (fillingIso) return;
+    // A level that is one of the volume's shells is shown at once; any other asks the server.
+    const level = Number(byId<HTMLSelectElement>("iso_mw").value);
+    if (selectIsoLevel(document.getElementById("iso_view"), level)) {
+      const note = byId("iso_status");
+      note.className = "hint";
+      note.textContent = "Surface at Mw " + level + ".";
+      return;
+    }
+    loadVolume();
   });
 }

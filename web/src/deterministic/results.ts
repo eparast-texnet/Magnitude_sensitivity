@@ -1,7 +1,7 @@
 // Result panel of the deterministic page: plan image, 3D surface, downloads.
 
 import { Json, ROUTES, postForPng, postJson } from "../shared/api";
-import { isoExporter, mountIso } from "../shared/isosurface-viewer";
+import { isoExporter, mountIso, selectIsoLevel, setStationInfo } from "../shared/scene3d";
 import { saveBlob } from "../shared/png-export";
 import { byId, explainFetch, setStatus } from "./dom";
 
@@ -24,6 +24,12 @@ function showStationTable(stations: Json[], depthM: number): void {
     '<p><a href="' + stationsUrl + "?t=" + Date.now() + '">Download station table</a></p>' +
     '<table><thead><tr><th>Station</th><th>u (m/s)</th><th>Mw at station (' + metres(depthM) + ' m)</th></tr></thead><tbody>' +
     rows + '</tbody></table>' + more;
+}
+
+/** Hover line of each station in the 3D view: its Mw at the depth on show. */
+function stationLines(stations: Json[] | undefined, depthM: number): (string | null)[] | null {
+  if (!stations) return null;
+  return stations.map((r: Json) => r.mw == null ? "Outside the calculated area" : "Mw " + r.mw.toFixed(2) + " at " + metres(depthM) + " m");
 }
 
 /** Say so when the chosen isosurface level does not cross the volume. */
@@ -73,8 +79,10 @@ export function showPlots(data: Json): void {
   byId("result_depth").addEventListener("change", refreshView);
   byId("download_plan").addEventListener("click", downloadPlan);
   if (three) {
-    byId("result_iso").addEventListener("change", refreshView);
-    mountIso(byId("iso_view"), data.mesh);
+    byId("result_iso").addEventListener("change", changeIso);
+    mountIso(byId("iso_view"), data.mesh, {
+      geo: data.geo, shells: data.shells, stationInfo: stationLines(data.stations, data.depth_m)
+    }).catch(err => setStatus("Could not load the 3D view: " + explainFetch(err), true));
     showIsoNote(data);
     byId("download_iso").addEventListener("click", downloadIso);
   }
@@ -109,7 +117,7 @@ async function downloadIso(): Promise<void> {
   setStatus("Preparing the 1200 dpi 3D figure…");
   try {
     const exported = await exporter();
-    saveBlob(exported.blob, "magnitude_isosurface_1200dpi.png");
+    saveBlob(exported.blob, "magnitude_isosurface_" + exported.dpi + "dpi.png");
     setStatus(exported.dpi >= 1200
       ? "3D figure downloaded at 1200 dpi."
       : "3D figure downloaded at " + exported.dpi + " dpi, the highest this graphics card can draw.");
@@ -118,6 +126,17 @@ async function downloadIso(): Promise<void> {
   } finally {
     btn.disabled = false;
   }
+}
+
+/** A level that is one of the run's shells is shown at once; any other asks the server. */
+function changeIso(): void {
+  const level = Number(byId<HTMLSelectElement>("result_iso").value);
+  if (selectIsoLevel(document.getElementById("iso_view"), level)) {
+    const note = document.getElementById("iso_msg");
+    if (note) note.hidden = true;
+    return;
+  }
+  refreshView();
 }
 
 async function refreshView(): Promise<void> {
@@ -133,8 +152,11 @@ async function refreshView(): Promise<void> {
     byId<HTMLImageElement>("plan_img").src = data.plan_url + "?t=" + Date.now();
     const view = document.getElementById("iso_view");
     if (view && data.mesh) {
-      mountIso(view, data.mesh);
+      // The shells belong to the run and do not change with the depth or level: keep them.
+      await mountIso(view, data.mesh, { geo: data.geo, stationInfo: stationLines(data.stations, data.depth_m) });
       showIsoNote(data);
+    } else if (view && data.stations) {
+      setStationInfo(view, stationLines(data.stations, data.depth_m));
     }
     if (data.stations) showStationTable(data.stations, data.depth_m);
     if (data.stats && data.stats.mw_min != null) {

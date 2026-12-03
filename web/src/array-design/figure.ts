@@ -1,7 +1,7 @@
 // 1200 dpi figure downloads: the plan map (drawn here on a canvas) and the
 // 3D isosurface (drawn by the shared viewer).
 
-import { isoExporter } from "../shared/isosurface-viewer";
+import { isoExporter } from "../shared/scene3d";
 import { pngWithDpi, saveBlob } from "../shared/png-export";
 import { paintMw } from "./canvas-view";
 import { byId, domain, explain, field, geoBounds, setStatus } from "./dom";
@@ -272,7 +272,7 @@ async function downloadIsoFigure(): Promise<void> {
   try {
     const exported = await exporter();
     const safe = figureStem();
-    saveBlob(exported.blob, safe + "_3d_1200dpi.png");
+    saveBlob(exported.blob, safe + "_3d_" + exported.dpi + "dpi.png");
     setStatus(exported.dpi >= 1200
       ? "3D figure downloaded at 1200 dpi."
       : "3D figure downloaded at " + exported.dpi + " dpi, the highest this graphics card can draw.");
