@@ -60,7 +60,13 @@ class QuietServer(socketserver.TCPServer):
     allow_reuse_address = True
 
 
+_POINT_TYPES = {1, 11, 21}
+_MULTI_TYPES = {8, 18, 28}
 _POLY_TYPES = {3, 5, 13, 15, 23, 25}
+_OVERLAY_COLORS = (
+    "#7a1f1f", "#143d73", "#0e6b3c", "#6b3fa0",
+    "#8a4b08", "#0e6168", "#8a2f6b", "#3d4a12",
+)
 
 
 def _match_col(columns, *candidates):
@@ -109,6 +115,32 @@ def _unit_scale(units):
     if name.startswith("km"):
         return 1000.0
     return 1.0
+
+
+def read_events(csv_text):
+    """Longitude, latitude, and magnitude from an optional catalog. Empty text means no events."""
+    if not str(csv_text or "").strip():
+        return np.zeros((0, 3), dtype=float)
+    table = read_table(csv_text)
+    lat_col = _match_col(table.columns, "latitude", "lat")
+    lon_col = _match_col(table.columns, "longitude", "lon", "long")
+    mag_col = _match_col(table.columns, "magnitude", "mag", "mw", "ml")
+    missing = [
+        label for label, column in (("latitude", lat_col), ("longitude", lon_col), ("magnitude", mag_col))
+        if column is None
+    ]
+    if missing:
+        raise ValueError(
+            "The event catalog needs latitude, longitude, and magnitude columns. Missing: "
+            + ", ".join(missing) + "."
+        )
+    lat = pd.to_numeric(table[lat_col], errors="coerce").to_numpy(dtype=float)
+    lon = pd.to_numeric(table[lon_col], errors="coerce").to_numpy(dtype=float)
+    mag = pd.to_numeric(table[mag_col], errors="coerce").to_numpy(dtype=float)
+    keep = np.isfinite(lat) & np.isfinite(lon) & np.isfinite(mag)
+    if not np.any(keep):
+        raise ValueError("The event catalog has no rows with latitude, longitude, and magnitude.")
+    return np.column_stack([lon[keep], lat[keep], mag[keep]])
 
 
 def read_table(csv_text):
@@ -432,6 +464,74 @@ def _reproject_rings_to_lonlat(rings, prj_text):
     )
 
 
+def _geometries_from_shp_bytes(data):
+    """Lines, polygon edges, and points from a .shp file. Open lines are kept."""
+    if len(data) < 100 or struct.unpack(">i", data[:4])[0] != 9994:
+        raise ValueError("That file is not a shapefile (.shp).")
+    lines = []
+    points = []
+    offset = 100
+    while offset + 8 <= len(data):
+        content_bytes = struct.unpack(">i", data[offset + 4:offset + 8])[0] * 2
+        start = offset + 8
+        end = start + content_bytes
+        if content_bytes < 4 or end > len(data):
+            break
+        body = data[start:end]
+        shape_type = struct.unpack("<i", body[:4])[0]
+        offset = end
+        if shape_type in _POINT_TYPES and len(body) >= 20:
+            x_value, y_value = struct.unpack("<dd", body[4:20])
+            points.append((float(x_value), float(y_value)))
+            continue
+        if shape_type in _MULTI_TYPES and len(body) >= 40:
+            count = struct.unpack("<i", body[36:40])[0]
+            stop = 40 + count * 16
+            if count > 0 and stop <= len(body):
+                flat = np.frombuffer(body[40:stop], dtype="<f8").reshape(count, 2).copy()
+                points.extend((float(x_value), float(y_value)) for x_value, y_value in flat)
+            continue
+        if shape_type not in _POLY_TYPES or len(body) < 44:
+            continue
+        num_parts, num_points = struct.unpack("<ii", body[36:44])
+        if num_parts < 1 or num_points < 2:
+            continue
+        part_end = 44 + 4 * num_parts
+        point_end = part_end + num_points * 16
+        if point_end > len(body):
+            continue
+        parts = struct.unpack("<" + "i" * num_parts, body[44:part_end])
+        flat = np.frombuffer(body[part_end:point_end], dtype="<f8").reshape(num_points, 2).copy()
+        breaks = list(parts) + [num_points]
+        for begin, stop in zip(breaks[:-1], breaks[1:]):
+            part = flat[begin:stop, :2]
+            if len(part) >= 2:
+                lines.append(part)
+    return lines, points
+
+
+def load_overlay_geometries(shp_path):
+    """Overlay lines and points in longitude and latitude."""
+    shp_path = Path(shp_path)
+    lines, points = _geometries_from_shp_bytes(shp_path.read_bytes())
+    if not lines and not points:
+        raise ValueError("Shapefile has no lines, polygons, or points to draw.")
+    prj = shp_path.with_suffix(".prj")
+    prj_text = prj.read_text(encoding="utf-8", errors="replace") if prj.is_file() else ""
+    if lines:
+        lines = _reproject_rings_to_lonlat(lines, prj_text)
+        lines = [_thin_polyline(np.asarray(line, dtype=float), limit=500) for line in lines]
+    point_array = np.zeros((0, 2), dtype=float)
+    if points:
+        point_array = _reproject_rings_to_lonlat(
+            [np.asarray(points, dtype=float).reshape(-1, 2)], prj_text
+        )[0]
+        if len(point_array) > 2000:
+            step = int(np.ceil(len(point_array) / 2000.0))
+            point_array = point_array[::step]
+    return lines, point_array
+
+
 def load_aoi_rings(shp_path):
     """Closed outline rings in longitude and latitude. Does not use the geomap script."""
     shp_path = Path(shp_path)
@@ -626,9 +726,169 @@ def _midpoint_sections(volume, depths, x_plot, y_plot, plan_depth_m):
     }
 
 
+def mw_to_ml(values):
+    """Local magnitude used on the map and contours. Ml = (Mw - 0.09) / 0.91."""
+    return (np.asarray(values, dtype=float) - 0.09) / 0.91
+
+
+def _event_sizes(magnitude):
+    """Larger magnitude, larger circle. A single magnitude gets one medium size."""
+    magnitude = np.asarray(magnitude, dtype=float)
+    low = float(np.min(magnitude))
+    high = float(np.max(magnitude))
+    if high - low < 1e-6:
+        return np.full(magnitude.shape, 70.0)
+    fraction = (magnitude - low) / (high - low)
+    return 24.0 + fraction * 210.0
+
+
+def _events_xy(events, geographic, zone, letter):
+    """Plot coordinates for catalog circles. events columns are longitude, latitude, magnitude."""
+    events = np.asarray(events, dtype=float)
+    if events.ndim != 2 or events.shape[0] == 0 or events.shape[1] < 3:
+        return None
+    lon = events[:, 0]
+    lat = events[:, 1]
+    mag = events[:, 2]
+    if geographic:
+        return lon, lat, mag
+    east, north = latlon_to_utm(lat, lon, int(zone), str(letter or "R"))
+    return np.asarray(east, dtype=float) / 1000.0, np.asarray(north, dtype=float) / 1000.0, mag
+
+
+def _contour_levels(vmin, vmax, step=0.2):
+    """Even Ml steps inside the color limits, such as -0.4, -0.2, 0.0, 0.2."""
+    step = float(step)
+    start = math.ceil((float(vmin) - 1e-9) / step) * step
+    stop = math.floor((float(vmax) + 1e-9) / step) * step
+    if not np.isfinite(start) or not np.isfinite(stop) or stop < start - 1e-9:
+        return np.array([])
+    count = int(round((stop - start) / step)) + 1
+    return np.round(start + step * np.arange(count), 2)
+
+
+def _add_contours(ax, x_plot, y_plot, field, vmin, vmax):
+    """Black contour lines on the filled magnitude map, every 0.2 Ml."""
+    field = np.asarray(field, dtype=float)
+    if field.ndim != 2 or np.isfinite(field).sum() < 4:
+        return
+    levels = _contour_levels(vmin, vmax, 0.2)
+    if len(levels) == 0:
+        return
+    try:
+        lines = ax.contour(
+            x_plot, y_plot, field, levels=levels, colors="black",
+            linewidths=0.55, zorder=4,
+        )
+        ax.clabel(lines, inline=True, fontsize=7, fmt="%.2f")
+    except Exception:
+        return
+
+
+def _draw_events(ax, events_xy, vmin, vmax):
+    if events_xy is None:
+        return
+    x_value, y_value, magnitude = events_xy
+    ax.scatter(
+        x_value, y_value, c=magnitude, s=_event_sizes(magnitude),
+        cmap="jet", vmin=vmin, vmax=vmax, marker="o",
+        edgecolors="black", linewidths=0.45, zorder=8,
+    )
+
+
+def _plot_xy(lonlat, geographic, zone, letter):
+    """Map longitude and latitude into the axes used by the plan view."""
+    lonlat = np.asarray(lonlat, dtype=float)
+    lon = lonlat[:, 0]
+    lat = lonlat[:, 1]
+    if geographic:
+        return np.column_stack([lon, lat])
+    east, north = latlon_to_utm(lat, lon, int(zone), str(letter or "R"))
+    return np.column_stack([
+        np.asarray(east, dtype=float) / 1000.0,
+        np.asarray(north, dtype=float) / 1000.0,
+    ])
+
+
+def _ready_overlays(meta):
+    """Saved shapefile layers in plan-view coordinates."""
+    geographic = bool(meta.get("geographic"))
+    zone = int(meta.get("utm_zone", 13))
+    letter = str(meta.get("utm_letter") or "R")
+    ready = []
+    for item in meta.get("overlays") or []:
+        lines = []
+        for raw in item.get("lines") or []:
+            array = np.asarray(raw, dtype=float)
+            if array.ndim != 2 or array.shape[0] < 2 or array.shape[1] < 2:
+                continue
+            lines.append(_plot_xy(array[:, :2], geographic, zone, letter))
+        points = np.asarray(item.get("points") or [], dtype=float)
+        if points.ndim != 2 or points.shape[0] == 0 or points.shape[1] < 2:
+            points = np.zeros((0, 2), dtype=float)
+        else:
+            points = _plot_xy(points[:, :2], geographic, zone, letter)
+        if not lines and len(points) == 0:
+            continue
+        ready.append({
+            "label": str(item.get("label") or "Layer"),
+            "color": str(item.get("color") or "#111111"),
+            "lines": lines,
+            "points": points,
+        })
+    return ready
+
+
+def _draw_overlays(ax, overlays):
+    """Draw added shapefiles and a legend that uses each file's label."""
+    if not overlays:
+        return
+    xlim = ax.get_xlim()
+    ylim = ax.get_ylim()
+    handles = []
+    labels = []
+    for item in overlays:
+        color = item["color"]
+        for line in item["lines"]:
+            plotted, = ax.plot(
+                line[:, 0], line[:, 1], color=color, lw=1.6,
+                zorder=7, solid_capstyle="round",
+            )
+            plotted.set_path_effects([
+                path_effects.Stroke(linewidth=3.6, foreground="white"),
+                path_effects.Normal(),
+            ])
+        if len(item["points"]):
+            ax.scatter(
+                item["points"][:, 0], item["points"][:, 1],
+                s=22, c=color, marker="o", linewidths=0.4,
+                edgecolors="white", zorder=8,
+            )
+        handle, = ax.plot(
+            [], [], color=color,
+            lw=1.6 if item["lines"] else 0,
+            linestyle="-" if item["lines"] else "None",
+            marker="o" if len(item["points"]) else None,
+            markersize=5,
+        )
+        handles.append(handle)
+        labels.append(item["label"])
+    ax.set_xlim(xlim)
+    ax.set_ylim(ylim)
+    if not handles:
+        return
+    legend = ax.legend(
+        handles, labels, loc="upper left", framealpha=0.94,
+        fontsize=8, borderpad=0.45, handlelength=1.8,
+    )
+    legend.set_zorder(12)
+    for text in legend.get_texts():
+        text.set_fontweight("bold")
+
+
 def _draw_plan(ax, combo, x_plot, y_plot, sta_x, sta_y, vmin, vmax,
                xlabel, ylabel, title, box, rings, geographic, alpha, sta_names=None,
-               equal_aspect=True):
+               equal_aspect=True, contours=False, events_xy=None, overlays=None):
     if geographic:
         ax.set_xlim(float(np.nanmin(x_plot)), float(np.nanmax(x_plot)))
         ax.set_ylim(float(np.nanmin(y_plot)), float(np.nanmax(y_plot)))
@@ -643,6 +903,8 @@ def _draw_plan(ax, combo, x_plot, y_plot, sta_x, sta_y, vmin, vmax,
         x_plot, y_plot, combo, cmap="jet", vmin=vmin, vmax=vmax,
         shading="auto", alpha=alpha, zorder=2,
     )
+    if contours:
+        _add_contours(ax, x_plot, y_plot, combo, vmin, vmax)
     if rings:
         for ring in rings:
             ax.plot(ring[:, 0], ring[:, 1], color="black", lw=0.6, zorder=4)
@@ -663,8 +925,10 @@ def _draw_plan(ax, combo, x_plot, y_plot, sta_x, sta_y, vmin, vmax,
                 bbox=dict(boxstyle="round,pad=0.15", fc="white", ec="none", alpha=0.9),
             )
             note.set_path_effects([path_effects.withStroke(linewidth=2.5, foreground="white")])
+    _draw_events(ax, events_xy, vmin, vmax)
     _style(ax, xlabel, ylabel, title, equal_aspect=equal_aspect)
     _add_map_furniture(ax, geographic)
+    _draw_overlays(ax, overlays)
     return image
 
 
@@ -731,8 +995,8 @@ def _section_axes(fig, x_plot, y_plot):
     x_range = max(float(np.nanmax(x_plot) - np.nanmin(x_plot)), 1e-9)
     y_range = max(float(np.nanmax(y_plot) - np.nanmin(y_plot)), 1e-9)
     y_span = float(np.clip(x_span * (y_range / x_range), 4.2, 8.2))
-    ns_w, ew_h, cbar_w = 2.15, 2.05, 0.42
-    left, right, bottom, top = 0.07, 0.98, 0.07, 0.90
+    ns_w, ew_h, cbar_w = 2.15, 2.05, 0.36
+    left, right, bottom, top = 0.07, 0.86, 0.07, 0.90
     fig.set_size_inches(
         (x_span + ns_w + cbar_w) / (right - left),
         (y_span + ew_h) / (top - bottom),
@@ -750,14 +1014,18 @@ def _section_axes(fig, x_plot, y_plot):
     cax = fig.add_subplot(grid[:, 2])
     corner = fig.add_subplot(grid[1, 1])
     corner.axis("off")
-    return ax, ax_ns, ax_ew, cax
+    corner.set_facecolor("white")
+    return ax, ax_ns, ax_ew, cax, corner
 
 
-def _draw_midpoint_sections(ax, ax_ew, ax_ns, sections, vmin, vmax, alpha, xlabel):
+def _draw_midpoint_sections(ax, ax_ew, ax_ns, sections, vmin, vmax, alpha, xlabel, contours=False):
     """Slices through the middle. Depth increases away from the plan view."""
     sec = dict(cmap="jet", vmin=vmin, vmax=vmax, shading="auto", alpha=alpha)
     ax_ew.pcolor(sections["x_line"], sections["z_km"], sections["ew"], **sec)
     ax_ns.pcolor(sections["z_km"], sections["y_line"], np.asarray(sections["ns"]).T, **sec)
+    if contours:
+        _add_contours(ax_ew, sections["x_line"], sections["z_km"], sections["ew"], vmin, vmax)
+        _add_contours(ax_ns, sections["z_km"], sections["y_line"], np.asarray(sections["ns"]).T, vmin, vmax)
     z_deep = float(np.max(sections["z_km"]))
     z_shallow = float(np.min(sections["z_km"]))
     ax.axvline(sections["x_cut"], color="black", ls="--", lw=0.9, zorder=5)
@@ -784,52 +1052,138 @@ def _draw_midpoint_sections(ax, ax_ew, ax_ns, sections, vmin, vmax, alpha, xlabe
         axis.set_facecolor("white")
 
 
+def _style_colorbar(cbar):
+    """Keep the Ml tick numbers inside the figure."""
+    cbar.set_label("Ml", fontsize=11, fontweight="bold", labelpad=8)
+    cbar.ax.yaxis.set_major_formatter(plt.FormatStrFormatter("%.2f"))
+    cbar.ax.tick_params(labelsize=9, pad=3)
+    for tick in cbar.ax.get_yticklabels():
+        tick.set_fontweight("bold")
+
+
+def _stress_text(pascals):
+    mpa = float(pascals) / 1.0e6
+    if abs(mpa) >= 0.01:
+        return f"{mpa:g} MPa"
+    return f"{float(pascals):.3g} Pa"
+
+
+def _parameter_rows(params):
+    """Rows for the saved-figure table. Missing values stay blank."""
+    if not params:
+        return []
+    f_min = params.get("f_min")
+    f_max = params.get("f_max")
+    if f_min is None or f_max is None:
+        frequency = "—"
+    else:
+        frequency = f"{float(f_min):g}–{float(f_max):g} Hz"
+    u_mean = params.get("u_mean")
+    noise = "—" if u_mean is None else f"{float(u_mean):.2e} m/s"
+    return [
+        ["Vp", f"{float(params['Vp']):g} m/s"],
+        ["Vs", f"{float(params['Vs']):g} m/s"],
+        ["Q", f"{float(params['Q']):g}"],
+        ["Stress drop", _stress_text(params["delta_sigma"])],
+        ["Density", f"{float(params['rho']):g} kg/m³"],
+        ["Noise frequency", frequency],
+        ["Average noise", noise],
+    ]
+
+
+def _draw_parameter_table(ax, params):
+    """Parameter table drawn only on the saved figure."""
+    rows = _parameter_rows(params)
+    if not rows:
+        return
+    ax.axis("off")
+    ax.set_facecolor("white")
+    table = ax.table(
+        cellText=rows, colLabels=["Parameter", "Value"],
+        loc="center", cellLoc="left",
+    )
+    table.auto_set_font_size(False)
+    table.set_fontsize(8)
+    table.scale(1, 1.28)
+    for (row, _col), cell in table.get_celld().items():
+        cell.set_edgecolor("#1c2830")
+        cell.set_linewidth(0.45)
+        cell.set_facecolor("white")
+        text = cell.get_text()
+        text.set_color("#1c2830")
+        if row == 0:
+            text.set_fontweight("bold")
+
+
 def _plan_figure(combo, x_plot, y_plot, sta_x, sta_y, vmin, vmax,
                  xlabel, ylabel, title, box, rings, geographic, alpha, sta_names=None,
-                 sections=None):
+                 sections=None, contours=False, events_xy=None, overlays=None,
+                 parameters=None):
+    combo = mw_to_ml(combo)
+    vmin = float(np.asarray(mw_to_ml(vmin)).reshape(-1)[0])
+    vmax = float(np.asarray(mw_to_ml(vmax)).reshape(-1)[0])
+    if events_xy is not None:
+        x_value, y_value, magnitude = events_xy
+        events_xy = (x_value, y_value, mw_to_ml(magnitude))
+    if sections:
+        sections = dict(sections)
+        sections["ew"] = mw_to_ml(sections["ew"])
+        sections["ns"] = mw_to_ml(sections["ns"])
     if not sections:
         fig, ax = plt.subplots(figsize=(8, 7))
         image = _draw_plan(
             ax, combo, x_plot, y_plot, sta_x, sta_y, vmin, vmax, xlabel, ylabel,
             title, box, rings, geographic, alpha, sta_names=sta_names,
+            contours=contours, events_xy=events_xy, overlays=overlays,
         )
-        cbar = fig.colorbar(image, ax=ax, fraction=0.046, pad=0.02, extend="both")
-        cbar.set_label("Mw", fontsize=11, fontweight="bold")
+        cbar = fig.colorbar(image, ax=ax, fraction=0.046, pad=0.03, extend="both")
+        _style_colorbar(cbar)
         fig.tight_layout()
+        if parameters:
+            fig.subplots_adjust(right=0.86, bottom=0.32)
+            _draw_parameter_table(fig.add_axes([0.07, 0.02, 0.50, 0.26]), parameters)
+        else:
+            fig.subplots_adjust(right=0.86)
         return fig
     fig = plt.figure()
-    ax, ax_ns, ax_ew, cax = _section_axes(fig, x_plot, y_plot)
+    ax, ax_ns, ax_ew, cax, corner = _section_axes(fig, x_plot, y_plot)
     image = _draw_plan(
         ax, combo, x_plot, y_plot, sta_x, sta_y, vmin, vmax, xlabel, ylabel,
         "", box, rings, geographic, alpha, sta_names=sta_names, equal_aspect=False,
+        contours=contours, events_xy=events_xy, overlays=overlays,
     )
-    _draw_midpoint_sections(ax, ax_ew, ax_ns, sections, vmin, vmax, alpha, xlabel)
+    _draw_midpoint_sections(ax, ax_ew, ax_ns, sections, vmin, vmax, alpha, xlabel, contours=contours)
     cbar = fig.colorbar(image, cax=cax, extend="both")
-    cbar.set_label("Mw", fontsize=11, fontweight="bold")
+    _style_colorbar(cbar)
     fig.suptitle(title, fontsize=13, fontweight="bold")
+    if parameters:
+        _draw_parameter_table(corner, parameters)
     return fig
 
 
 def render_plan_file(path_png, combo, x_plot, y_plot, sta_x, sta_y, vmin, vmax,
                      xlabel, ylabel, title, box, rings, geographic, alpha, sta_names=None,
-                     dpi=130, sections=None):
+                     dpi=130, sections=None, contours=False, events_xy=None, overlays=None):
     fig = _plan_figure(
         combo, x_plot, y_plot, sta_x, sta_y, vmin, vmax, xlabel, ylabel,
         title, box, rings, geographic, alpha, sta_names=sta_names, sections=sections,
+        contours=contours, events_xy=events_xy, overlays=overlays,
     )
-    fig.savefig(path_png, dpi=dpi)
+    fig.savefig(path_png, dpi=dpi, bbox_inches="tight", pad_inches=0.25)
     plt.close(fig)
 
 
 def render_plan_bytes(combo, x_plot, y_plot, sta_x, sta_y, vmin, vmax,
                       xlabel, ylabel, title, box, rings, geographic, alpha, sta_names=None,
-                      dpi=1200, sections=None):
+                      dpi=1200, sections=None, contours=False, events_xy=None, overlays=None,
+                      parameters=None):
     fig = _plan_figure(
         combo, x_plot, y_plot, sta_x, sta_y, vmin, vmax, xlabel, ylabel,
         title, box, rings, geographic, alpha, sta_names=sta_names, sections=sections,
+        contours=contours, events_xy=events_xy, overlays=overlays, parameters=parameters,
     )
     buffer = io.BytesIO()
-    fig.savefig(buffer, dpi=dpi, format="png")
+    fig.savefig(buffer, dpi=dpi, format="png", bbox_inches="tight", pad_inches=0.25)
     plt.close(fig)
     return buffer.getvalue()
 
@@ -1053,6 +1407,10 @@ def run_case(payload):
         noise = np.full(len(frame["east"]), u_dot)
         notes.append(f"Noise set to {u_dot:.3e} m/s for every station.")
 
+    f_min = _num(payload, "f_min")
+    f_max = _num(payload, "f_max")
+    if f_min < 0 or f_max <= f_min:
+        raise ValueError("Noise frequency max must be greater than the minimum.")
     vp = _num(payload, "Vp")
     vs = _num(payload, "Vs")
     rho = _num(payload, "rho")
@@ -1149,6 +1507,16 @@ def run_case(payload):
         if volume is not None:
             volume[:, ~inside_cell] = np.nan
 
+    events = read_events(payload.get("events_csv"))
+    contours = str(payload.get("map_style") or "fill").lower() == "contours"
+    if len(events):
+        notes.append(
+            f"{len(events)} catalog events. Circle color uses the Mw scale; "
+            "larger circles are larger magnitudes."
+        )
+    if contours:
+        notes.append("Contour lines are drawn on the magnitude colors.")
+
     run_id = uuid.uuid4().hex[:12]
     folder = RESULTS / run_id
     folder.mkdir(parents=True, exist_ok=True)
@@ -1166,6 +1534,7 @@ def run_case(payload):
         "depths": np.asarray(depths, dtype=float),
         "volume": np.asarray(volume, dtype=float) if volume is not None else np.zeros((0,), dtype=float),
         "box": np.asarray(box, dtype=float) if box is not None else np.zeros((0, 2), dtype=float),
+        "events": np.asarray(events, dtype=float),
     }
     meta = {
         "xlabel": xlabel,
@@ -1177,9 +1546,22 @@ def run_case(payload):
         "geographic": bool(geographic),
         "view_mode": view_mode,
         "cross_sections": bool(cross_sections),
+        "contours": bool(contours),
+        "station_labels": _labels_on(payload),
         "utm_zone": int(zone),
         "utm_letter": letter,
         "rings": [] if not rings else [np.asarray(ring, dtype=float).tolist() for ring in rings],
+        "overlays": _checked_layers(payload.get("shapefile_ids")),
+        "parameters": {
+            "Vp": float(vp),
+            "Vs": float(vs),
+            "Q": float(q_factor),
+            "delta_sigma": float(delta_sigma),
+            "rho": float(rho),
+            "f_min": float(f_min),
+            "f_max": float(f_max),
+            "u_mean": float(np.mean(noise)),
+        },
     }
     np.savez_compressed(folder / "case.npz", **scene)
     (folder / "case.json").write_text(json.dumps(meta), encoding="utf-8")
@@ -1189,7 +1571,10 @@ def run_case(payload):
             volume, float(iso_mw), x_axis / 1000.0, y_axis / 1000.0, depths / 1000.0
         )
         mesh = pack_mesh(triangles, iso_mw, vmin, vmax)
-        add_scene_overlay(mesh, stations, rings, zone, letter, frame["names"])
+        add_scene_overlay(
+            mesh, stations, rings, zone, letter,
+            frame["names"] if meta["station_labels"] else None,
+        )
     plan_title = (
         f"Plan view\ndepth {depth_m / 1000:.1f} km, K={k_sta}"
         if view_mode == "3d"
@@ -1198,10 +1583,13 @@ def run_case(payload):
     sections = (
         _midpoint_sections(volume, depths, x_plot, y_plot, depth_m) if cross_sections else None
     )
+    events_xy = _events_xy(events, geographic, zone, letter)
     render_plan_file(
         folder / "mw.png", combo, x_plot, y_plot, sta_x, sta_y, vmin, vmax,
-        xlabel, ylabel, plan_title, box, rings, geographic, alpha, sta_names=frame["names"],
-        sections=sections,
+        xlabel, ylabel, plan_title, box, rings, geographic, alpha,
+        sta_names=frame["names"] if meta["station_labels"] else None,
+        sections=sections, contours=contours, events_xy=events_xy,
+        overlays=_ready_overlays(meta),
     )
 
     finite_combo = combo[np.isfinite(combo)]
@@ -1292,17 +1680,23 @@ def update_view(payload):
         if view_mode == "3d"
         else f"Magnitude sensitivity\ndepth {depth_m / 1000:.1f} km, K={meta['k_sta']}"
     )
-    names = _case_station_names(folder, stored)
+    names = _case_station_names(folder, stored) if _labels_on(payload, meta) else None
     sections = None
     if meta.get("cross_sections"):
         sections = _midpoint_sections(
             volume, depths, stored["x_plot"], stored["y_plot"], depth_m
         )
+    events_xy = _events_xy(
+        _stored_events(stored), meta.get("geographic"),
+        meta.get("utm_zone", 13), meta.get("utm_letter") or "R",
+    )
     render_plan_file(
         folder / "mw.png", combo, stored["x_plot"], stored["y_plot"],
         stored["sta_x"], stored["sta_y"], meta["vmin"], meta["vmax"],
         meta["xlabel"], meta["ylabel"], title, box, rings or None,
         meta["geographic"], meta["alpha"], sta_names=names, sections=sections,
+        contours=bool(meta.get("contours")), events_xy=events_xy,
+        overlays=_ready_overlays(meta),
     )
     mesh = None
     iso_mw = None
@@ -1339,6 +1733,15 @@ def update_view(payload):
     }
 
 
+def _stored_events(stored):
+    if "events" not in stored:
+        return np.zeros((0, 3), dtype=float)
+    events = np.asarray(stored["events"], dtype=float)
+    if events.ndim != 2 or events.shape[0] == 0 or events.shape[1] < 3:
+        return np.zeros((0, 3), dtype=float)
+    return events[:, :3]
+
+
 def _case_station_names(folder, stored):
     """Names saved with the case, or the first column of the station table."""
     if "sta_names" in stored and len(stored["sta_names"]):
@@ -1351,8 +1754,17 @@ def _case_station_names(folder, stored):
     return None
 
 
+def _labels_on(payload, meta=None):
+    """Station names are drawn unless the page turns them off."""
+    if isinstance(payload, dict) and "station_labels" in payload:
+        return bool(payload.get("station_labels"))
+    if isinstance(meta, dict) and "station_labels" in meta:
+        return bool(meta.get("station_labels"))
+    return True
+
+
 def figure_png(payload):
-    """Plan view at 1200 dpi, including station names, a north arrow, and a kilometre scale."""
+    """Plan view at 1200 dpi, with a north arrow and a kilometre scale."""
     folder = _case_folder(payload.get("run_id"))
     stored = np.load(folder / "case.npz")
     stored = {key: np.array(stored[key]) for key in stored.files}
@@ -1383,19 +1795,184 @@ def figure_png(payload):
         if view_mode == "3d"
         else f"Magnitude sensitivity\ndepth {depth_m / 1000:.1f} km, K={meta['k_sta']}"
     )
-    names = _case_station_names(folder, stored)
+    names = _case_station_names(folder, stored) if _labels_on(payload, meta) else None
     sections = None
     if meta.get("cross_sections"):
         sections = _midpoint_sections(
             volume, depths, stored["x_plot"], stored["y_plot"], depth_m
         )
+    events_xy = _events_xy(
+        _stored_events(stored), meta.get("geographic"),
+        meta.get("utm_zone", 13), meta.get("utm_letter") or "R",
+    )
     png = render_plan_bytes(
         combo, stored["x_plot"], stored["y_plot"], stored["sta_x"], stored["sta_y"],
         meta["vmin"], meta["vmax"], meta["xlabel"], meta["ylabel"], title,
         box, rings or None, meta["geographic"], meta["alpha"], sta_names=names,
-        dpi=1200, sections=sections,
+        dpi=1200, sections=sections, contours=bool(meta.get("contours")), events_xy=events_xy,
+        overlays=_ready_overlays(meta), parameters=meta.get("parameters"),
     )
     return png, "magnitude_sensitivity_1200dpi.png"
+
+
+def _xy_records(array):
+    array = np.asarray(array, dtype=float)
+    if array.size == 0:
+        return []
+    return [[round(float(x_value), 6), round(float(y_value), 6)] for x_value, y_value in array[:, :2]]
+
+
+def _project_path():
+    return RESULTS / "shapefile_project.json"
+
+
+def _read_project():
+    path = _project_path()
+    if not path.is_file():
+        return {"version": 1, "layers": []}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"version": 1, "layers": []}
+    if not isinstance(data, dict) or not isinstance(data.get("layers"), list):
+        return {"version": 1, "layers": []}
+    data["version"] = 1
+    return data
+
+
+def _write_project(project):
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    _project_path().write_text(json.dumps(project), encoding="utf-8")
+
+
+def _project_public(project=None):
+    if project is None:
+        project = _read_project()
+    return [
+        {
+            "id": item.get("id"),
+            "label": item.get("label"),
+            "color": item.get("color"),
+            "on": bool(item.get("on")),
+        }
+        for item in (project.get("layers") or [])
+    ]
+
+
+def _overlay_public(meta):
+    return [
+        {"id": item.get("id"), "label": item.get("label"), "color": item.get("color")}
+        for item in (meta.get("overlays") or [])
+    ]
+
+
+def _checked_layers(ids):
+    """Layers whose checkbox is on. A list of ids updates those checkboxes."""
+    project = _read_project()
+    layers = list(project.get("layers") or [])
+    if ids is not None:
+        wanted = {str(item) for item in ids}
+        for layer in layers:
+            layer["on"] = str(layer.get("id")) in wanted
+        project["layers"] = layers
+        _write_project(project)
+    return [layer for layer in layers if layer.get("on")]
+
+
+def _sync_run(payload):
+    """Copy the checked project layers onto the current map and redraw it."""
+    folder = _case_folder(payload.get("run_id"))
+    meta_path = folder / "case.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta["overlays"] = _checked_layers(None)
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+    result = update_view(payload)
+    result["project"] = _project_public()
+    result["overlays"] = _overlay_public(meta)
+    return result
+
+
+def add_overlay(payload):
+    """Store one shapefile in the project and, after a run, draw the checked layers."""
+    label = str(payload.get("label") or "").strip()
+    if not label:
+        raise ValueError("Type a legend label for this shapefile.")
+    label = label[:80]
+    shp_path = write_shapefile(payload)
+    attach_sidecars(shp_path)
+    lines, points = load_overlay_geometries(shp_path)
+    project = _read_project()
+    layers = list(project.get("layers") or [])
+    layers.append({
+        "id": uuid.uuid4().hex[:8],
+        "label": label,
+        "color": _OVERLAY_COLORS[len(layers) % len(_OVERLAY_COLORS)],
+        "on": True,
+        "lines": [_xy_records(line) for line in lines],
+        "points": _xy_records(points),
+    })
+    project["layers"] = layers
+    _write_project(project)
+    if not payload.get("run_id"):
+        return {"ok": True, "project": _project_public(project)}
+    return _sync_run(payload)
+
+
+def remove_overlay(payload):
+    token = str(payload.get("overlay_id") or payload.get("id") or "")
+    project = _read_project()
+    current = list(project.get("layers") or [])
+    kept = [item for item in current if str(item.get("id")) != token]
+    if len(kept) == len(current):
+        raise ValueError("That shapefile is not in the project.")
+    project["layers"] = kept
+    _write_project(project)
+    if not payload.get("run_id"):
+        return {"ok": True, "project": _project_public(project)}
+    return _sync_run(payload)
+
+
+def apply_project(payload):
+    """Remember which saved shapefiles are checked, and redraw a finished map."""
+    _checked_layers(payload.get("ids") or [])
+    if not payload.get("run_id"):
+        return {"ok": True, "project": _project_public()}
+    return _sync_run(payload)
+
+
+def load_project(payload):
+    raw = payload.get("project") if isinstance(payload.get("project"), dict) else payload
+    layers = raw.get("layers") if isinstance(raw, dict) else None
+    if not isinstance(layers, list):
+        raise ValueError("This file is not a shapefile project.")
+    cleaned = []
+    for index, item in enumerate(layers):
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("label") or "").strip()
+        if not label:
+            continue
+        color = str(item.get("color") or "")
+        if not color.startswith("#"):
+            color = _OVERLAY_COLORS[index % len(_OVERLAY_COLORS)]
+        cleaned.append({
+            "id": str(item.get("id") or uuid.uuid4().hex[:8])[:12],
+            "label": label[:80],
+            "color": color,
+            "on": bool(item.get("on", True)),
+            "lines": item.get("lines") or [],
+            "points": item.get("points") or [],
+        })
+    project = {"version": 1, "layers": cleaned}
+    _write_project(project)
+    if not payload.get("run_id"):
+        return {"ok": True, "project": _project_public(project)}
+    return _sync_run(payload)
+
+
+def project_file_bytes():
+    body = json.dumps(_read_project(), indent=2).encode("utf-8")
+    return body, "shapefile_project.json"
 
 
 def _json_bytes(payload):
@@ -1444,6 +2021,13 @@ class AppHandler(BaseHTTPRequestHandler):
             if path == "/api/health":
                 self._json(200, {"ok": True})
                 return
+            if path == "/api/shapefile-project":
+                self._json(200, {"ok": True, "project": _project_public()})
+                return
+            if path == "/api/shapefile-project/file":
+                body, filename = project_file_bytes()
+                self._send(200, body, "application/json; charset=utf-8", filename)
+                return
             if path.startswith("/results/"):
                 rel = path[len("/results/"):]
                 target = (RESULTS / rel).resolve()
@@ -1478,6 +2062,18 @@ class AppHandler(BaseHTTPRequestHandler):
                     png, filename = figure_png(payload)
                     self._send(200, png, "image/png", filename)
                     return
+                elif path == "/api/overlay":
+                    result = add_overlay(payload)
+                elif path == "/api/overlay/remove":
+                    result = remove_overlay(payload)
+                elif path == "/api/shapefile-project/add":
+                    result = add_overlay(payload)
+                elif path == "/api/shapefile-project/remove":
+                    result = remove_overlay(payload)
+                elif path == "/api/shapefile-project/apply":
+                    result = apply_project(payload)
+                elif path == "/api/shapefile-project/load":
+                    result = load_project(payload)
                 else:
                     self._json(404, {"ok": False, "error": "Unknown address."})
                     return

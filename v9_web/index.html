@@ -89,6 +89,12 @@
   #iso_view { position: relative; height: 560px; margin-top: 8px; background: #f4f7f8; border-radius: 8px; overflow: hidden; }
   #iso_view canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
   #iso_view canvas:active { cursor: grabbing; }
+  .overlay-list { list-style: none; margin: 10px 0 0; padding: 0; }
+  .layer-row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+  .layer-row label { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--ink); font-size: 14px; flex: 1; }
+  .layer-row input { width: auto; }
+  .layer-row button { padding: 4px 8px; }
+  .swatch { width: 28px; height: 5px; border-radius: 2px; flex: 0 0 auto; }
   #iso_note { position: absolute; right: 10px; bottom: 8px; margin: 0; color: #334; background: rgba(255,255,255,0.85); padding: 2px 6px; border-radius: 4px; }
   #north_arrow { position: absolute; top: 10px; right: 14px; width: 46px; height: 64px; pointer-events: none; }
   #north_arrow svg { width: 46px; height: 64px; display: block; overflow: visible; }
@@ -126,9 +132,26 @@
         <label><input type="radio" name="coord_mode" value="utm"> Easting / northing</label>
       </div>
       <p id="file_info" class="hint">Columns such as latitude/longitude or easting/northing. A noise column is optional.</p>
+      <label><input id="station_labels" name="station_labels" type="checkbox" checked style="width:auto"> Station labels</label>
       <div class="actions">
         <button type="button" class="secondary" id="example_btn">Load example square array</button>
       </div>
+    </section>
+
+    <section>
+      <h2>Events</h2>
+      <label for="events_file">Event catalog CSV</label>
+      <input id="events_file" type="file" accept=".csv,text/csv">
+      <p id="events_info" class="hint">Optional. Latitude, longitude, and magnitude, as in the catalog file. Circles use the same Mw colors as the map. A larger magnitude is a larger circle.</p>
+    </section>
+
+    <section>
+      <h2>Colormap</h2>
+      <div class="choices">
+        <label><input type="radio" name="map_style" value="fill" checked> Filled colors only</label>
+        <label><input type="radio" name="map_style" value="contours"> Filled colors with contour lines</label>
+      </div>
+      <p class="hint">The map and contour lines show Ml = (Mw − 0.09) / 0.91. Contour lines are added only when the second choice is selected. Color min and color max are still entered as Mw.</p>
     </section>
 
     <section>
@@ -192,6 +215,11 @@
       <label for="noise_column">Noise column</label>
       <select id="noise_column" name="noise_column"></select>
       <p class="hint">Used when “Column in the CSV” is selected. Empty or non-positive cells fall back to u. This value enters the magnitude calculation. There is no separate noise map.</p>
+      <div class="row">
+        <div><label for="f_min">Noise frequency min (Hz)</label><input id="f_min" name="f_min" value="1"></div>
+        <div><label for="f_max">Noise frequency max (Hz)</label><input id="f_max" name="f_max" value="2"></div>
+      </div>
+      <p class="hint">Recorded on the saved figure as the noise frequency range. It does not change the magnitude calculation. Average noise on that figure is the mean of the station amplitudes used in the run.</p>
     </section>
 
     <section>
@@ -261,6 +289,22 @@
     </section>
 
     <section>
+      <h2>Shapefile project</h2>
+      <p class="hint">Save the files you want to draw on later runs. Check a layer to plot it on top of the magnitude map. Unchecking hides it and keeps it in the project.</p>
+      <label for="overlay_label">Legend label</label>
+      <input id="overlay_label" placeholder="Faults">
+      <label for="overlay_files">Shapefile parts</label>
+      <input id="overlay_files" type="file" multiple accept=".shp,.shx,.dbf,.prj,.cpg,.sbn,.sbx">
+      <div class="actions">
+        <button type="button" class="secondary" id="add_overlay">Add shapefile</button>
+        <button type="button" class="secondary" id="save_layers">Save project</button>
+        <button type="button" class="secondary" id="load_layers">Load project</button>
+        <input id="layer_file" type="file" accept="application/json,.json" hidden>
+      </div>
+      <div id="project_layers"></div>
+    </section>
+
+    <section>
       <h2>Grid and map</h2>
       <div class="row">
         <div><label for="grid_spacing_m">Grid spacing (m)</label><input id="grid_spacing_m" name="grid_spacing_m" value="2000"></div>
@@ -307,6 +351,7 @@ S4,12000,12000
 S5,8000,8000
 `;
 let csvText = "";
+let eventsText = "";
 let preview = null;
 
 function val(id) { return document.getElementById(id).value; }
@@ -390,6 +435,18 @@ async function readPreview(text) {
     data.n_stations + " stations, coordinates: " + data.coord_mode +
     (data.noise_columns.length ? ". Noise columns: " + data.noise_columns.join(", ") : ". No noise column found.");
 }
+
+document.getElementById("events_file").addEventListener("change", async (ev) => {
+  const file = ev.target.files && ev.target.files[0];
+  eventsText = "";
+  if (!file) {
+    document.getElementById("events_info").textContent =
+      "Latitude, longitude, and magnitude. Circles use the Mw color scale. A larger magnitude is a larger circle.";
+    return;
+  }
+  eventsText = await file.text();
+  document.getElementById("events_info").textContent = "Event catalog: " + file.name;
+});
 
 document.getElementById("stations_file").addEventListener("change", async (ev) => {
   const file = ev.target.files[0];
@@ -1033,13 +1090,133 @@ function showPlots(data) {
     document.getElementById("download_iso").addEventListener("click", downloadIso);
   }
 }
+function stationLabelsOn() {
+  const box = document.getElementById("station_labels");
+  return !box || box.checked;
+}
+function viewBody() {
+  const body = {
+    run_id: currentRun,
+    depth: document.getElementById("result_depth").value,
+    station_labels: stationLabelsOn()
+  };
+  const iso = document.getElementById("result_iso");
+  if (iso) body.iso_mw = iso.value;
+  return body;
+}
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"]/g, ch => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;"
+  }[ch]));
+}
+function checkedLayerIds() {
+  return [...document.querySelectorAll("#project_layers input[type=checkbox]:checked")].map(el => el.value);
+}
+function renderProject(layers) {
+  const box = document.getElementById("project_layers");
+  if (!box) return;
+  box.innerHTML = (layers || []).map(item =>
+    '<div class="layer-row"><label><input type="checkbox" value="' + item.id + '"' +
+    (item.on ? " checked" : "") + '><span class="swatch" style="background:' + item.color +
+    '"></span>' + escapeHtml(item.label) + '</label><button type="button" class="secondary" data-id="' +
+    item.id + '">Remove</button></div>'
+  ).join("");
+  box.querySelectorAll("button").forEach(btn => {
+    btn.addEventListener("click", () => removeOverlay(btn.getAttribute("data-id")));
+  });
+}
+function applyPlan(data) {
+  const img = document.getElementById("plan_img");
+  if (img && data.plan_url) img.src = data.plan_url + "?t=" + Date.now();
+  if (data.project) renderProject(data.project);
+}
+async function postProject(url, extra) {
+  const body = currentRun ? viewBody() : {};
+  Object.assign(body, extra || {});
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  const data = await res.json();
+  if (!data.ok) throw new Error(data.error || "Could not update the shapefile project");
+  applyPlan(data);
+  return data;
+}
+async function addOverlay() {
+  const label = document.getElementById("overlay_label").value.trim();
+  const input = document.getElementById("overlay_files");
+  if (!label) {
+    setStatus("Type a legend label for this shapefile.", true);
+    return;
+  }
+  if (!input.files.length) {
+    setStatus("Choose the shapefile parts (.shp, .shx, .dbf, and .prj).", true);
+    return;
+  }
+  const btn = document.getElementById("add_overlay");
+  btn.disabled = true;
+  setStatus("Adding the shapefile…");
+  try {
+    await postProject("/api/shapefile-project/add", {
+      label: label,
+      shapefile: await fileParts(input)
+    });
+    document.getElementById("overlay_label").value = "";
+    input.value = "";
+    setStatus(currentRun ? "Shapefile added to the project and the map." : "Shapefile saved in the project. Check it, then run.");
+  } catch (err) {
+    setStatus(explainFetch(err), true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+async function removeOverlay(overlayId) {
+  if (!overlayId) return;
+  setStatus("Removing the shapefile…");
+  try {
+    await postProject("/api/shapefile-project/remove", { overlay_id: overlayId });
+    setStatus("Shapefile removed from the project.");
+  } catch (err) {
+    setStatus(explainFetch(err), true);
+  }
+}
+async function applyCheckedLayers() {
+  try {
+    await postProject("/api/shapefile-project/apply", { ids: checkedLayerIds() });
+    if (currentRun) setStatus("Map updated.");
+  } catch (err) {
+    setStatus(explainFetch(err), true);
+  }
+}
+async function saveLayerProject() {
+  setStatus("Saving the shapefile project…");
+  try {
+    const res = await fetch("/api/shapefile-project/file");
+    if (!res.ok) throw new Error("Could not save the shapefile project");
+    saveBlob(await res.blob(), "shapefile_project.json");
+    setStatus("Shapefile project saved.");
+  } catch (err) {
+    setStatus(explainFetch(err), true);
+  }
+}
+async function loadLayerProject(file) {
+  setStatus("Loading the shapefile project…");
+  try {
+    const project = JSON.parse(await file.text());
+    await postProject("/api/shapefile-project/load", { project: project });
+    setStatus(currentRun ? "Project loaded and checked layers drawn." : "Shapefile project loaded.");
+  } catch (err) {
+    setStatus(explainFetch(err), true);
+  }
+}
 async function downloadPlan() {
   if (!currentRun) return;
   const btn = document.getElementById("download_plan");
   btn.disabled = true;
   setStatus("Preparing the 1200 dpi plan…");
   try {
-    const body = { run_id: currentRun, depth: document.getElementById("result_depth").value };
+    const body = viewBody();
     const res = await fetch("/api/figure", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
     });
@@ -1077,12 +1254,7 @@ async function downloadIso() {
   }
 }
 async function refreshView() {
-  const body = {
-    run_id: currentRun,
-    depth: document.getElementById("result_depth").value
-  };
-  const iso = document.getElementById("result_iso");
-  if (iso) body.iso_mw = iso.value;
+  const body = viewBody();
   setStatus("Updating the figure…");
   try {
     const res = await fetch("/api/view", {
@@ -1109,6 +1281,23 @@ async function refreshView() {
   }
 }
 
+document.getElementById("station_labels").addEventListener("change", () => {
+  if (currentRun && document.getElementById("result_depth")) refreshView();
+});
+document.getElementById("add_overlay").addEventListener("click", addOverlay);
+document.getElementById("save_layers").addEventListener("click", saveLayerProject);
+document.getElementById("load_layers").addEventListener("click", () => document.getElementById("layer_file").click());
+document.getElementById("layer_file").addEventListener("change", async (ev) => {
+  const file = ev.target.files && ev.target.files[0];
+  ev.target.value = "";
+  if (file) await loadLayerProject(file);
+});
+document.getElementById("project_layers").addEventListener("change", (ev) => {
+  if (ev.target && ev.target.type === "checkbox") applyCheckedLayers();
+});
+fetch("/api/shapefile-project").then(res => res.json()).then(data => {
+  if (data && data.ok) renderProject(data.project);
+}).catch(() => {});
 document.getElementById("form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   if (!csvText) {
@@ -1121,6 +1310,8 @@ document.getElementById("form").addEventListener("submit", async (ev) => {
   document.getElementById("log").textContent = "Running…";
   try {
     const payload = formData(csvText);
+    payload.events_csv = eventsText;
+    payload.shapefile_ids = checkedLayerIds();
     const mode = document.querySelector('input[name="aoi_mode"]:checked').value;
     if (mode === "shapefile") {
       payload.shapefile = await fileParts(document.getElementById("shp_files"));
