@@ -16,7 +16,7 @@ Magnitude sensitivity: a deterministic magnitude-sensitivity map tool and a prob
 - Logic that exists both in Python and in the page (`layoutBetter`, `pointInFocus`, `localWeight`) must stay in step; the page copies are in `web/src` with vitest tests.
 - `static/` is build output but is committed. Rebuild it (`npm run build` in `web/`) whenever `web/` changes, and commit both.
 - **Dependencies are locked.** `requirements.txt` (runtime) and `requirements-dev.txt` (adds tests) pin every package exactly; `pyproject.toml` pins the direct ones. Change a version in `pyproject.toml` first, then regenerate both files from a new, empty venv (see their headers), never from `magsens_venv`, and run the full test suite including the baseline.
-- Work goes on the `dev` branch.
+- Work goes on the `portal-app` branch.
 
 ## Commands
 
