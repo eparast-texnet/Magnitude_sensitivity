@@ -82,6 +82,9 @@ untouched, and the stats, station table and log (apart from extra notes) stay th
   TexNet, the depth relative to the ground surface is preferred over the one relative to sea level;
   no depth: drawn at the surface), coloured on the same Ml scale, and the shapefile layers at the
   surface. Both can be switched off in the 3D legend and are in the 3D figure download.
+- **Import events from TexNet Catalog** (not upstream): the server fetches the public TexNet
+  catalog (minimum magnitude, optional UTC dates) and keeps its event, magnitude, location and
+  ground-surface depth columns; it is then read exactly like an uploaded catalog.
 - **Shapefile layers** drawn on top of the map with a legend. Upstream kept one project file on
   the server shared by everyone; here the page keeps the layers in the browser (and in a saved
   JSON file in the same `{"version": 1, "layers": [...]}` form), and sends the ticked ones with

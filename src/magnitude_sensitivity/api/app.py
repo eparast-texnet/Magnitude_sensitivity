@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from ..array_design import design, optimizer, sensitivity, shapefile, volume
-from ..deterministic import service
+from ..deterministic import service, texnet
 from . import models
 from .models import as_payload
 
@@ -166,6 +166,10 @@ def create_app(data_dir, secret=None, static_dir=STATIC_DIR, docs=None):
     @app.post("/api/deterministic/layer")
     def det_layer(body: models.DetLayer):
         return _answer(service.shapefile_layer, as_payload(body))
+
+    @app.post("/api/deterministic/catalog")
+    def det_catalog(body: models.DetCatalog):
+        return _answer(texnet.import_catalog, as_payload(body))
 
     @app.get("/api/deterministic/results/{run_id}/{name}")
     def det_result(run_id: str, name: str):

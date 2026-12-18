@@ -40,9 +40,23 @@
         <option value="ml">Local magnitude (Ml)</option>
         <option value="mw">Moment magnitude (Mw)</option>
       </select>
-      <p id="events_info" class="hint">Optional. Latitude, longitude and magnitude columns, as in a TexNet catalog export. Events are drawn as circles in the map's Ml colours; a larger circle is a larger magnitude. “From the column name” reads Local Magnitude or ML as Ml and Moment Magnitude or MW as Mw; a plain Magnitude column is read as Mw. Mw is converted to Ml. In the 3D view each event sits at its depth (a depth column in km, e.g. TexNet's depth below the ground surface); events without one are drawn at the surface. Download a catalog from catalog.texnet.beg.utexas.edu.</p>
+      <p id="events_info" class="hint">Optional. Latitude, longitude and magnitude columns, as in a TexNet catalog export. Events are drawn as circles in the map's Ml colours; a larger circle is a larger magnitude. “From the column name” reads Local Magnitude or ML as Ml and Moment Magnitude or MW as Mw; a plain Magnitude column is read as Mw. Mw is converted to Ml. In the 3D view each event sits at its depth (a depth column in km, e.g. TexNet's depth below the ground surface); events without one are drawn at the surface. Load a CSV exported from catalog.texnet.beg.utexas.edu, or import one directly with the button below.</p>
       <div class="actions">
+        <button type="button" class="secondary" id="texnet_open">Import events from TexNet Catalog</button>
         <button type="button" class="secondary" id="events_clear" hidden>Remove the catalog</button>
+      </div>
+      <div id="texnet_fields" class="texnet-fields" hidden>
+        <label for="texnet_min_mag">Minimum magnitude</label>
+        <input id="texnet_min_mag" type="number" step="0.1" min="0" value="1.5">
+        <div class="row">
+          <div><label for="texnet_start">Start date (UTC)</label><input id="texnet_start" type="date" min="2017-01-01"></div>
+          <div><label for="texnet_end">End date (UTC)</label><input id="texnet_end" type="date" min="2017-01-01"></div>
+        </div>
+        <p class="hint">Dates are optional; the end date is included. Fetches every event in the TexNet catalog that matches; only those inside the map are drawn. A long period with a low magnitude can take a minute.</p>
+        <div class="actions">
+          <button type="button" id="texnet_get">Get events</button>
+          <button type="button" class="secondary" id="texnet_cancel">Cancel</button>
+        </div>
       </div>
     </section>
 

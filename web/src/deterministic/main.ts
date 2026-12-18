@@ -137,6 +137,32 @@ byId<HTMLInputElement>("events_file").addEventListener("change", async (ev) => {
   }
   setEvents(await file.text(), "Event catalog: " + file.name + ". It is drawn on the next run.");
 });
+function showTexnet(open: boolean): void {
+  byId("texnet_fields").hidden = !open;
+  byId("texnet_open").hidden = open;
+}
+byId("texnet_open").addEventListener("click", () => showTexnet(true));
+byId("texnet_cancel").addEventListener("click", () => showTexnet(false));
+byId("texnet_get").addEventListener("click", async () => {
+  const button = byId<HTMLButtonElement>("texnet_get");
+  button.disabled = true;
+  setStatus("Fetching events from the TexNet catalog…");
+  try {
+    const data = await postJson(ROUTES.deterministic.catalog, {
+      min_magnitude: val("texnet_min_mag"),
+      start_date: val("texnet_start") || null,
+      end_date: val("texnet_end") || null,
+    }, "Could not import the TexNet catalog.");
+    byId<HTMLInputElement>("events_file").value = "";
+    setEvents(data.csv, data.note + " It is drawn on the next run.");
+    showTexnet(false);
+    setStatus(data.n_events + " events imported from the TexNet catalog.");
+  } catch (err) {
+    setStatus(explainFetch(err), true);
+  } finally {
+    button.disabled = false;
+  }
+});
 byId("events_clear").addEventListener("click", () => {
   byId<HTMLInputElement>("events_file").value = "";
   setEvents("", EVENTS_HINT);

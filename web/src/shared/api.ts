@@ -15,6 +15,7 @@ export const ROUTES = {
     view: "api/deterministic/view",
     figure: "api/deterministic/figure",
     layer: "api/deterministic/layer",
+    catalog: "api/deterministic/catalog",
   },
   arrayDesign: {
     run: "api/array-design/run",

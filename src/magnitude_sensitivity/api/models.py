@@ -158,6 +158,12 @@ class DetLayer(_Request):
     shapefile: Union[list[ShapefilePart], None] = None
 
 
+class DetCatalog(_Request):
+    min_magnitude: NumberLike = Field(..., description="Smallest magnitude to fetch.")
+    start_date: Union[StrictStr, None] = Field(None, description="First day, YYYY-MM-DD (UTC).")
+    end_date: Union[StrictStr, None] = Field(None, description="Last day, YYYY-MM-DD (UTC), included.")
+
+
 class DetFigure(_Request):
     run_id: Scalar = None
     depth: Scalar = None
@@ -247,5 +253,5 @@ def as_payload(model):
 
 __all__ = [
     "AdOptimize", "AdRun", "AdSensitivity", "AdShapefile", "AdVolume",
-    "DetFigure", "DetLayer", "DetPreview", "DetRun", "DetView", "MapLayer", "as_payload",
+    "DetCatalog", "DetFigure", "DetLayer", "DetPreview", "DetRun", "DetView", "MapLayer", "as_payload",
 ]
