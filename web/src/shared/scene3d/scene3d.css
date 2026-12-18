@@ -21,6 +21,8 @@
 .s3d-row { display: flex; align-items: center; gap: 6px; margin: 1px 0; font-weight: 400; cursor: pointer; }
 .s3d-row input { margin: 0; width: auto; }
 .s3d-row .sw { display: inline-block; width: 16px; height: 11px; border-radius: 2px; border: 1px solid rgba(0,0,0,0.25); }
+.sw.s3d-sw-dot { width: 11px; border-radius: 50%; margin: 0 2px 0 3px; }
+.sw.s3d-sw-line { height: 3px; border: none; }
 .s3d-selected { font-weight: 700; }
 .s3d-north { position: absolute; top: 10px; right: 14px; width: 46px; height: 64px; z-index: 2; pointer-events: none; }
 .s3d-north svg { width: 46px; height: 64px; display: block; overflow: visible; }

@@ -58,6 +58,35 @@ These do not alter any calculated number.
   one server.
 - **Stored runs** older than a day are removed.
 
+## Added after the original scripts (deterministic map)
+
+From the upstream commit `88b8302` ("Show maps in local magnitude…"), carried over in
+behaviour, not line by line. None of it changes a calculated number: `compute_case` is
+untouched, and the stats, station table and log (apart from extra notes) stay the same.
+
+- **Maps in local magnitude.** The plan view, its sections and the contour lines show
+  Ml = (Mw − 0.09) / 0.91 (`layers.mw_to_ml`). The colour min/max are still entered as Mw and
+  converted. The station table, the stats line, the log and the 3D isosurfaces stay in Mw.
+- **Contour lines** (optional) every 0.2 Ml, labelled, on the plan view and the sections.
+- **Catalog events** (optional CSV) as circles on the Ml colour scale, sized by magnitude.
+  Differences from upstream: the TexNet column names `Local Magnitude` / `local_magnitude` and
+  `Latitude (WGS84)` are recognised (upstream only matched `magnitude`, `mag`, `ml`, `mw`);
+  the magnitude type is chosen (auto from the column name, Ml or Mw) instead of always treating
+  the catalog as Mw and converting it; events outside the map are left out so a large catalog
+  does not zoom the map out.
+- **Station labels** can be turned off, on the plan view and in the 3D view.
+- **Noise frequency band** (Hz) is recorded with the run and shown, with Vp, Vs, Q, stress
+  drop, density and the mean station noise, in a table on the 1200 dpi figure only. Upstream
+  made the band a required input; here it is optional (blank shows a dash).
+- **3D view** (not upstream): catalog events at their hypocentre depth (a depth column in km; for
+  TexNet, the depth relative to the ground surface is preferred over the one relative to sea level;
+  no depth: drawn at the surface), coloured on the same Ml scale, and the shapefile layers at the
+  surface. Both can be switched off in the 3D legend and are in the 3D figure download.
+- **Shapefile layers** drawn on top of the map with a legend. Upstream kept one project file on
+  the server shared by everyone; here the page keeps the layers in the browser (and in a saved
+  JSON file in the same `{"version": 1, "layers": [...]}` form), and sends the ticked ones with
+  each run or view, so users of the hosted tool never see each other's layers.
+
 ## Open questions for the authors
 
 - The code cites no paper for the closed form, the constant 6.03, or k = 0.32.

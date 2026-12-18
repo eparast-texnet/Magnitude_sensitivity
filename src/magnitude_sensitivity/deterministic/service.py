@@ -24,9 +24,13 @@ from ..core.physics import combined_mw, mo_prefactor
 from ..core.shells import build_shells
 from .coords import latlon_to_utm, utm_to_latlon
 from .grid import MAX_CELLS, axis_nodes, depth_nodes, limit_spacing
+from .layers import (
+    bound_layer, display_from_payload, events_inside, events_on_plan, frequency_range, layers_on_map,
+    parameter_rows, read_display, read_events, scene_layers, update_display, write_display,
+)
 from .render import render_plan_bytes, render_plan_file
 from .scene import _midpoint_sections, add_scene_overlay, mesh_lonlat, pack_mesh, scene_geo
-from .shapefile import _mask_outside_rings, points_in_rings, rings_from_upload
+from .shapefile import _mask_outside_rings, geometries_from_upload, points_in_rings, rings_from_upload
 from .tables import _num, _unit_scale, noise_columns, read_table, station_frame
 
 DEPTH_CHOICES = [0, 500, 1000, 1500, 2000, 2500, 3000, 4000, 5000, 6000, 8000, 10000]
@@ -38,7 +42,7 @@ _RENDER_LOCK = threading.Lock()
 
 
 class CaseStore:
-    """Per-run folders holding case.npz, case.json, mw.png and stations.csv."""
+    """Per-run folders holding case.npz, case.json, display.json, mw.png and stations.csv."""
 
     def __init__(self, root):
         self.root = Path(root)
@@ -395,6 +399,24 @@ def run_case(payload, store):
     depth_m = case["depth_m"]
     iso_mw = case["iso_mw"]
 
+    # What is drawn on the map besides the magnitudes. None of it changes a number.
+    display = display_from_payload(payload)
+    events, events_how = read_events(payload.get("events_csv"), payload.get("event_mag_type"))
+    f_min, f_max = frequency_range(payload)
+    display["events"] = events_inside(events, x_plot, y_plot, geographic, zone, letter)
+    display["parameters"] = {
+        "Vp": _num(payload, "Vp"), "Vs": _num(payload, "Vs"), "Q": _num(payload, "Q"),
+        "delta_sigma": _num(payload, "delta_sigma"), "rho": _num(payload, "rho"),
+        "f_min": f_min, "f_max": f_max, "u_mean": float(np.mean(noise)) if len(noise) else None,
+    }
+    if len(events):
+        notes.append(
+            f"{len(events)} catalog events, {len(display['events'])} inside the map. {events_how} "
+            "Circles use the map's Ml colours; a larger circle is a larger magnitude."
+        )
+    if display["contours"]:
+        notes.append("Contour lines every 0.2 Ml are drawn on the magnitude colours.")
+
     run_id, folder = store.create()
     scene = {
         "stations": stations,
@@ -427,6 +449,7 @@ def run_case(payload, store):
     }
     np.savez_compressed(folder / "case.npz", **scene)
     (folder / "case.json").write_text(json.dumps(meta), encoding="utf-8")
+    write_display(folder, display)
     mesh = None
     extras = {"geo": None, "shells": None}
     if view_mode == "3d":
@@ -435,6 +458,7 @@ def run_case(payload, store):
         mesh = pack_mesh(triangles, iso_mw, vmin, vmax)
         add_scene_overlay(mesh, stations, rings, zone, letter, frame["names"])
         extras = _scene_extras(payload, mesh, volume, axes_km, vmin, vmax, geographic, zone, letter)
+        extras["scene_layers"] = scene_layers(display, vmin, vmax, zone, letter)
     sections = (
         _midpoint_sections(volume, depths, x_plot, y_plot, depth_m) if cross_sections else None
     )
@@ -442,7 +466,8 @@ def run_case(payload, store):
         render_plan_file(
             folder / "mw.png", combo, x_plot, y_plot, sta_x, sta_y, vmin, vmax,
             case["xlabel"], case["ylabel"], _plan_title(view_mode, depth_m, k_sta),
-            box, rings, geographic, alpha, sta_names=frame["names"], sections=sections,
+            box, rings, geographic, alpha,
+            sections=sections, **_layer_args(display, frame["names"], geographic, zone, letter),
         )
 
     finite_combo = combo[np.isfinite(combo)]
@@ -481,6 +506,7 @@ def run_case(payload, store):
         "mesh": mesh,
         "geo": extras["geo"],
         "shells": extras["shells"],
+        "scene_layers": extras.get("scene_layers"),
         "volume_mw": _volume_range(volume) if view_mode == "3d" else None,
         "stats": {
             "n_stations": int(len(stations)),
@@ -507,6 +533,16 @@ def _case_station_names(folder, stored):
         if len(table.columns) and len(table):
             return table.iloc[:, 0].astype(str).str.strip().to_numpy()
     return None
+
+
+def _layer_args(display, names, geographic, zone, letter):
+    """Keyword arguments of the plan renderer for the run's display settings."""
+    return {
+        "sta_names": names if display.get("station_labels", True) else None,
+        "contours": bool(display.get("contours")),
+        "events_xy": events_on_plan(display.get("events"), geographic, zone, letter),
+        "overlays": layers_on_map(display.get("overlays"), geographic, zone, letter),
+    }
 
 
 def _stored_view(store, run_id, depth_m):
@@ -543,6 +579,7 @@ def _stored_view(store, run_id, depth_m):
         )
     return {
         "folder": folder, "stored": stored, "meta": meta, "rings": rings, "box": box,
+        "display": read_display(folder),
         "view_mode": view_mode, "depths": depths, "volume": volume, "combo": combo,
         "depth_m": depth_m, "names": names, "sections": sections,
         "title": _plan_title(view_mode, depth_m, meta["k_sta"]),
@@ -595,12 +632,18 @@ def update_view(payload, store):
     combo = view["combo"]
     depths = view["depths"]
     view_mode = view["view_mode"]
+    # Station labels, map style and shapefile layers may change after the run.
+    display = update_display(view["display"], payload)
+    if display != view["display"]:
+        write_display(folder, display)
     with _RENDER_LOCK:
         render_plan_file(
             folder / "mw.png", combo, stored["x_plot"], stored["y_plot"],
             stored["sta_x"], stored["sta_y"], meta["vmin"], meta["vmax"],
             meta["xlabel"], meta["ylabel"], view["title"], view["box"], rings or None,
-            meta["geographic"], meta["alpha"], sta_names=view["names"], sections=view["sections"],
+            meta["geographic"], meta["alpha"], sections=view["sections"],
+            **_layer_args(display, view["names"], meta["geographic"],
+                          meta.get("utm_zone", 13), meta.get("utm_letter") or "R"),
         )
     mesh = None
     iso_mw = None
@@ -617,6 +660,7 @@ def update_view(payload, store):
             payload, mesh, view["volume"], axes_km, meta["vmin"], meta["vmax"],
             bool(meta.get("geographic")), zone, letter,
         )
+        extras["scene_layers"] = scene_layers(display, meta["vmin"], meta["vmax"], zone, letter)
     finite = combo[np.isfinite(combo)]
     station_rows = _restate_station_table(
         folder / "stations.csv",
@@ -634,6 +678,7 @@ def update_view(payload, store):
         "mesh": mesh,
         "geo": extras["geo"],
         "shells": extras["shells"],
+        "scene_layers": extras.get("scene_layers"),
         "volume_mw": _volume_range(view["volume"]) if view_mode == "3d" else None,
         "stats": {
             "view_mode": view_mode,
@@ -645,15 +690,39 @@ def update_view(payload, store):
 
 
 def figure_png(payload, store, dpi=1200):
-    """Plan view at 1200 dpi, including station names, a north arrow, and a kilometre scale."""
+    """Plan view at 1200 dpi with a north arrow, a kilometre scale and the run's parameters.
+
+    Station names, contours, events and shapefile layers are drawn as on the page.
+    """
     view = _stored_view(store, payload.get("run_id"), abs(float(payload.get("depth") or 0.0)))
     stored = view["stored"]
     meta = view["meta"]
+    display = view["display"]
     with _RENDER_LOCK:
         png = render_plan_bytes(
             view["combo"], stored["x_plot"], stored["y_plot"], stored["sta_x"], stored["sta_y"],
             meta["vmin"], meta["vmax"], meta["xlabel"], meta["ylabel"], view["title"],
             view["box"], view["rings"] or None, meta["geographic"], meta["alpha"],
-            sta_names=view["names"], dpi=dpi, sections=view["sections"],
+            dpi=dpi, sections=view["sections"], parameter_rows=parameter_rows(display.get("parameters")),
+            **_layer_args(display, view["names"], meta["geographic"],
+                          meta.get("utm_zone", 13), meta.get("utm_letter") or "R"),
         )
     return png, "magnitude_sensitivity_1200dpi.png"
+
+
+def shapefile_layer(payload):
+    """One shapefile, read for drawing on the map: its lines and points in longitude/latitude.
+
+    The page keeps the layer (label, colour, on/off) and sends it with each run
+    or view, so nothing is shared between users of a hosted tool.
+    """
+    lines, points, shp_name = geometries_from_upload(payload.get("shapefile"))
+    lines, points = bound_layer(lines, points)
+    return {
+        "ok": True,
+        "name": shp_name,
+        "lines": lines,
+        "points": points,
+        "n_vertices": int(sum(len(line) for line in lines)),
+        "n_points": len(points),
+    }

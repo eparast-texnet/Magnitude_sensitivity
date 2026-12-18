@@ -9,19 +9,19 @@
 
 import { AmbientLight, Deck, DirectionalLight, LightingEffect, MapView, OrbitView, WebMercatorViewport } from "@deck.gl/core";
 import type { Layer, PickingInfo, View } from "@deck.gl/core";
-import { BitmapLayer, ColumnLayer, LineLayer, PathLayer, TextLayer } from "@deck.gl/layers";
+import { BitmapLayer, ColumnLayer, LineLayer, PathLayer, ScatterplotLayer, TextLayer } from "@deck.gl/layers";
 import { pngWithDpi } from "../png-export";
 import { BASEMAPS, DEFAULT_BASEMAP, basemapSource, loadBasemap } from "./basemap";
 import type { LoadedTile } from "./basemap";
 import {
-  autoExaggeration, cssColor, depthTicks, exportScale, maxDepthKm, meshBuffers, niceScaleBar, sameLevel,
-  sceneExtent, surfaceList
+  autoExaggeration, cssColor, depthTicks, eventRadii, exportScale, hexRgba, maxDepthKm, meshBuffers, niceScaleBar,
+  sameLevel, sceneExtent, surfaceList
 } from "./geometry";
-import type { Extent, IsoMesh, MeshBuffers, SceneGeo, Shell } from "./geometry";
+import type { Extent, IsoMesh, MeshBuffers, SceneGeo, SceneOverlay, ScenePoints, Shell } from "./geometry";
 import { IsoMeshLayer } from "./iso-mesh-layer";
 import "./scene3d.css";
 
-export type { IsoMesh, SceneGeo, Shell } from "./geometry";
+export type { IsoMesh, SceneGeo, SceneOverlay, Shell } from "./geometry";
 
 export interface SceneOptions {
   /** Lon/lat of the scene (map runs). Undefined keeps the previous value. */
@@ -30,6 +30,10 @@ export interface SceneOptions {
   shells?: Shell[] | null;
   /** One hover line per station (e.g. its Mw at the depth on show), or null. */
   stationInfo?: (string | null)[] | null;
+  /** Station names next to the pins (default true). Hover still names a station. */
+  labels?: boolean;
+  /** Catalog events and shapefile layers. Undefined keeps the previous ones. */
+  overlay?: SceneOverlay | null;
 }
 
 type ViewKind = "map" | "orbit";
@@ -42,6 +46,7 @@ interface Settings {
   basemapOpacity: number;
   shellOpacity: number;
   hidden: number[];              // Mw levels switched off in the legend
+  hiddenOverlay: string[];       // "events" or "layer:<label>", switched off in the legend
 }
 
 interface SceneState {
@@ -62,6 +67,8 @@ interface SceneState {
   geo: SceneGeo | null;
   shells: Shell[] | null;
   stationInfo: (string | null)[] | null;
+  labels: boolean;
+  overlay: SceneOverlay | null;
   signature: string;
   viewState: Record<string, unknown> | null;
   tiles: LoadedTile[];
@@ -106,6 +113,8 @@ export function mountIso(host: HTMLElement, mesh: IsoMesh | null | undefined, op
   if (options.geo !== undefined) state.geo = options.geo;
   if (options.shells !== undefined) state.shells = options.shells;
   if (options.stationInfo !== undefined) state.stationInfo = options.stationInfo;
+  if (options.labels !== undefined) state.labels = options.labels;
+  if (options.overlay !== undefined) state.overlay = options.overlay;
   if (!state.geo && state.settings.view === "map") state.settings.view = "orbit";
   if (state.geo && !state.viewState && state.settings.view === "orbit" && !state.signature) state.settings.view = "map";
   const signature = sceneSignature(state);
@@ -177,9 +186,9 @@ function ensureState(host: Host): SceneState {
     deck: null, failed: false, root, stage, toolbar, legend, arrow, scale, credit, hint, tooltip, empty,
     settings: previous ? previous.settings : {
       view: "orbit", exaggeration: null, basemap: DEFAULT_BASEMAP,
-      basemapOpacity: 0.75, shellOpacity: 0.45, hidden: []
+      basemapOpacity: 0.75, shellOpacity: 0.45, hidden: [], hiddenOverlay: []
     },
-    mesh: null, geo: null, shells: null, stationInfo: null, signature: "",
+    mesh: null, geo: null, shells: null, stationInfo: null, labels: true, overlay: null, signature: "",
     viewState: null, tiles: [], tileKey: "", buffers: new Map(),
     scaleInfo: { km: 1, px: 80, label: "1 km" }, northAngle: 0, afterRender: null, pendingLayers: 0
   };
@@ -395,11 +404,92 @@ function buildLayers(state: SceneState, frame: Frame, list: Shell[]): Layer[] {
     }
   }
   const [box, depthLabels] = boxLayers(state, frame);
-  // Opaque surface next; see-through ones after it, the larger (higher Mw) behind the smaller.
-  layers.push(box, ...opaque, ...glass.reverse());
-  // Labels last, so nothing covers them.
-  layers.push(depthLabels, ...surfaceLayers(state, frame, base));
+  // Opaque surface next, then the events (hidden only by the opaque surface), then the
+  // see-through surfaces, the larger (higher Mw) behind the smaller.
+  layers.push(box, ...opaque, ...eventLayers(state, frame), ...glass.reverse());
+  // Map layers and labels last, so nothing covers them.
+  layers.push(...mapLayers(state, frame), depthLabels, ...surfaceLayers(state, frame, base));
   return layers;
+}
+
+function overlayOn(state: SceneState, key: string): boolean {
+  return !state.settings.hiddenOverlay.includes(key);
+}
+
+/** Positions of overlay points in the current view (map: lon/lat, orbit: km). */
+function overlayPositions(frame: Frame, pts: ScenePoints, depth?: (number | null)[]): [number, number, number][] {
+  const useLonLat = frame.kind === "map";
+  return pts.x.map((x, i) => at(frame, useLonLat ? pts.lon[i] : x, useLonLat ? pts.lat[i] : pts.y[i], (depth && depth[i]) || 0));
+}
+
+/** Catalog events as circles at their hypocentre depth, coloured on the map's Ml scale. */
+function eventLayers(state: SceneState, frame: Frame): Layer[] {
+  const events = state.overlay && state.overlay.events;
+  if (!events || !events.x.length || !overlayOn(state, "events")) return [];
+  const positions = overlayPositions(frame, events, events.depth);
+  const radii = eventRadii(events.ml);
+  const data = positions.map((position, i) => ({
+    position, radius: radii[i], ml: events.ml[i], depth: events.depth[i],
+    color: [...events.color[i].slice(0, 3).map(c => Math.round(c * 255)), 235]
+  })).sort((a, b) => a.ml - b.ml);
+  return [new ScatterplotLayer({
+    id: "events-" + frame.kind,
+    data,
+    getPosition: (d: { position: number[] }) => d.position as [number, number, number],
+    getRadius: (d: { radius: number }) => d.radius,
+    radiusUnits: "pixels",
+    billboard: true,
+    stroked: true,
+    getFillColor: (d: { color: number[] }) => d.color as [number, number, number, number],
+    getLineColor: [20, 26, 32, 230],
+    getLineWidth: 1,
+    lineWidthUnits: "pixels",
+    pickable: true,
+    coordinateSystem: frame.kind === "map" ? "lnglat" : "cartesian"
+  } as never) as unknown as Layer];
+}
+
+/** Shapefile layers at the surface: lines, polygon edges and points, in their legend colour. */
+function mapLayers(state: SceneState, frame: Frame): Layer[] {
+  const layers: Layer[] = [];
+  const coordinateSystem = frame.kind === "map" ? "lnglat" : "cartesian";
+  (state.overlay ? state.overlay.layers : []).forEach((item, n) => {
+    if (!overlayOn(state, "layer:" + item.label)) return;
+    const color = hexRgba(item.color);
+    if (item.lines.length) {
+      layers.push(new PathLayer({
+        id: "maplayer-lines-" + n + "-" + frame.kind,
+        data: item.lines.map(line => ({ path: overlayPositions(frame, line), label: item.label })),
+        getPath: (d: { path: number[][] }) => d.path as never,
+        getColor: color, getWidth: 2.5, widthUnits: "pixels", jointRounded: true, capRounded: true,
+        pickable: true, parameters: { depthCompare: "always" }, coordinateSystem
+      } as never) as unknown as Layer);
+    }
+    if (item.points && item.points.x.length) {
+      layers.push(new ScatterplotLayer({
+        id: "maplayer-points-" + n + "-" + frame.kind,
+        data: overlayPositions(frame, item.points).map(position => ({ position, label: item.label })),
+        getPosition: (d: { position: number[] }) => d.position as [number, number, number],
+        getRadius: 4, radiusUnits: "pixels", billboard: true, stroked: true,
+        getFillColor: color, getLineColor: [255, 255, 255, 255], getLineWidth: 1, lineWidthUnits: "pixels",
+        pickable: true, parameters: { depthCompare: "always" }, coordinateSystem
+      } as never) as unknown as Layer);
+    }
+  });
+  return layers;
+}
+
+/** Legend rows for the events and the shapefile layers, after the isosurface rows. */
+function overlayLegendRows(state: SceneState): { key: string; text: string; color: string; kind: "circle" | "line" }[] {
+  const rows: { key: string; text: string; color: string; kind: "circle" | "line" }[] = [];
+  const events = state.overlay && state.overlay.events;
+  if (events && events.x.length) {
+    rows.push({ key: "events", text: "Catalog events (" + events.x.length + ", Ml)", color: "#f0c020", kind: "circle" });
+  }
+  for (const item of state.overlay ? state.overlay.layers : []) {
+    rows.push({ key: "layer:" + item.label, text: item.label, color: item.color, kind: item.lines.length ? "line" : "circle" });
+  }
+  return rows;
 }
 
 function cornerPoints(frame: Frame): [number, number][] {
@@ -504,6 +594,7 @@ function surfaceLayers(state: SceneState, frame: Frame, base: IsoMesh): Layer[] 
     pickable: true,
     coordinateSystem
   } as never) as unknown as Layer);
+  if (!state.labels) return layers;
   layers.push(new TextLayer({
     id: "station-names",
     data: stations,
@@ -624,7 +715,8 @@ function redrawLayers(state: SceneState): void {
 }
 
 function buildLegend(state: SceneState, frame: Frame, list: Shell[]): void {
-  if (!list.length) {
+  const extra = overlayLegendRows(state);
+  if (!list.length && !extra.length) {
     state.legend.hidden = true;
     return;
   }
@@ -637,8 +729,32 @@ function buildLegend(state: SceneState, frame: Frame, list: Shell[]): void {
     return '<label class="s3d-row' + mark + '"><input type="checkbox" data-level="' + level + '"' + (on ? " checked" : "") +
       '><span class="sw" style="background:' + cssColor(shell.color) + '"></span>Mw ' + level.toFixed(1) + "</label>";
   });
-  state.legend.innerHTML = '<div class="s3d-legend-title">Isosurface</div>' + rows.join("") +
+  state.legend.innerHTML = (rows.length ? '<div class="s3d-legend-title">Isosurface</div>' + rows.join("") : "") +
     '<div class="s3d-legend-note">Depth ×' + frame.exaggeration + "</div>";
+  if (extra.length) {
+    const title = el("div", "s3d-legend-title");
+    title.textContent = "On the map";
+    const note = state.legend.querySelector(".s3d-legend-note");
+    state.legend.insertBefore(title, note);
+    for (const row of extra) {
+      const label = el("label", "s3d-row");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = overlayOn(state, row.key);
+      box.addEventListener("change", () => {
+        const hidden = state.settings.hiddenOverlay.filter(k => k !== row.key);
+        if (!box.checked) hidden.push(row.key);
+        state.settings.hiddenOverlay = hidden;
+        redrawLayers(state);
+      });
+      const swatch = el("span", row.kind === "circle" ? "sw s3d-sw-dot" : "sw s3d-sw-line");
+      swatch.style.background = row.color;
+      const text = document.createElement("span");
+      text.textContent = row.text;
+      label.append(box, swatch, text);
+      state.legend.insertBefore(label, note);
+    }
+  }
   state.legend.querySelectorAll<HTMLInputElement>("input[data-level]").forEach(input => {
     input.addEventListener("change", () => {
       const level = Number(input.dataset.level);
@@ -662,6 +778,12 @@ function showTooltip(state: SceneState, info: PickingInfo): void {
   let text = "";
   if (id.startsWith("shell-")) {
     text = "Mw " + parseFloat(id.slice(6)).toFixed(1) + " isosurface";
+  } else if (id.startsWith("events-") && info.object) {
+    const event = info.object as { ml: number; depth: number | null };
+    text = "Catalog event, Ml " + event.ml.toFixed(2) + "\n" +
+      (event.depth == null ? "No depth in the catalog: drawn at the surface" : "Depth " + event.depth.toFixed(1) + " km");
+  } else if (id.startsWith("maplayer-") && info.object) {
+    text = (info.object as { label: string }).label;
   } else if (id === "stations" && info.object) {
     const station = info.object as { index: number; name: string };
     const extra = state.stationInfo ? state.stationInfo[station.index] : null;
@@ -771,16 +893,19 @@ function drawExportOverlays(state: SceneState, ctx: CanvasRenderingContext2D, u:
   ctx.textBaseline = "middle";
   // Legend, top left.
   const list = surfaces(state).filter(s => !state.settings.hidden.some(h => sameLevel(h, s.iso_mw))).reverse();
-  if (list.length) {
+  const extra = overlayLegendRows(state).filter(row => overlayOn(state, row.key));
+  if (list.length || extra.length) {
     const rowH = 20 * u;
-    const boxW = 128 * u;
-    const boxH = (list.length + 2) * rowH + 8 * u;
+    ctx.font = "400 " + Math.round(12 * u) + "px sans-serif";
+    const widest = Math.max(0, ...extra.map(row => ctx.measureText(row.text).width));
+    const boxW = Math.max(128 * u, widest + 40 * u);
+    const boxH = (list.length + 2 + (extra.length ? extra.length + 1 : 0)) * rowH + 8 * u;
     ctx.fillStyle = "rgba(255,255,255,0.92)";
     ctx.fillRect(margin, margin, boxW, boxH);
     ctx.fillStyle = "#1c2830";
     ctx.font = "700 " + Math.round(12 * u) + "px sans-serif";
     ctx.textAlign = "left";
-    ctx.fillText("Isosurface", margin + 8 * u, margin + rowH * 0.7);
+    if (list.length) ctx.fillText("Isosurface", margin + 8 * u, margin + rowH * 0.7);
     const selected = state.mesh && !state.mesh.empty ? state.mesh.iso_mw : undefined;
     list.forEach((shell, n) => {
       const y = margin + rowH * (n + 1.7);
@@ -791,8 +916,29 @@ function drawExportOverlays(state: SceneState, ctx: CanvasRenderingContext2D, u:
       ctx.font = (strong ? "700 " : "400 ") + Math.round(12 * u) + "px sans-serif";
       ctx.fillText("Mw " + (shell.iso_mw ?? 0).toFixed(1), margin + 30 * u, y);
     });
+    let next = list.length + 1.7;
+    if (extra.length) {
+      ctx.font = "700 " + Math.round(12 * u) + "px sans-serif";
+      ctx.fillText("On the map", margin + 8 * u, margin + rowH * next);
+      next += 1;
+      ctx.font = "400 " + Math.round(12 * u) + "px sans-serif";
+      for (const row of extra) {
+        const y = margin + rowH * next;
+        ctx.fillStyle = row.color;
+        if (row.kind === "circle") {
+          ctx.beginPath();
+          ctx.arc(margin + 16 * u, y, 5 * u, 0, 2 * Math.PI);
+          ctx.fill();
+        } else {
+          ctx.fillRect(margin + 8 * u, y - 1.5 * u, 16 * u, 3 * u);
+        }
+        ctx.fillStyle = "#1c2830";
+        ctx.fillText(row.text, margin + 30 * u, y);
+        next += 1;
+      }
+    }
     ctx.font = "400 " + Math.round(11 * u) + "px sans-serif";
-    ctx.fillText("Depth ×" + sceneFrame(state).exaggeration, margin + 8 * u, margin + rowH * (list.length + 1.7));
+    ctx.fillText("Depth ×" + sceneFrame(state).exaggeration, margin + 8 * u, margin + rowH * next);
   }
   // Scale bar, bottom left.
   const barW = Math.max(24, state.scaleInfo.px) * u;

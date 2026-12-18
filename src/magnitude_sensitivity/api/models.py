@@ -77,6 +77,22 @@ class Scenario(_Request):
 
 # Deterministic map -----------------------------------------------------------
 
+class MapLayer(_Request):
+    """A shapefile layer drawn on the map, as /api/deterministic/layer returned it."""
+    label: Union[StrictStr, None] = Field(None, description="Legend label.")
+    color: Union[StrictStr, None] = Field(None, description="#rrggbb.")
+    # Lines can hold many thousands of vertices; like grids, only the outer lists
+    # are checked here and the service checks the numbers.
+    lines: Union[list[list[Any]], None] = Field(None, description="Lines of [lon, lat] points.")
+    points: Union[list[Any], None] = Field(None, description="[lon, lat] points.")
+
+
+MapLayers = Annotated[Union[list[MapLayer], None], Field(description="Shapefile layers to draw.")]
+# Display settings: they change what is drawn, never a number.
+StationLabels = Annotated[Scalar, Field(description="Draw station names (default true).")]
+MapStyle = Annotated[Scalar, Field(description="fill or contours (0.2 Ml contour lines).")]
+
+
 class DetPreview(_Request):
     csv_text: Union[StrictStr, None] = Field(None, description="Station CSV text.")
     coord_mode: Scalar = Field(None, description="auto, latlon or utm.")
@@ -119,6 +135,13 @@ class DetRun(DetPreview):
     vmin: Scalar = None
     vmax: Scalar = None
     shells: Shells = None
+    f_min: Scalar = Field(None, description="Noise frequency min (Hz), shown on the saved figure only.")
+    f_max: Scalar = Field(None, description="Noise frequency max (Hz), shown on the saved figure only.")
+    events_csv: Union[StrictStr, None] = Field(None, description="Optional event catalog CSV text.")
+    event_mag_type: Scalar = Field(None, description="auto, ml or mw: how to read the catalog magnitude.")
+    map_style: MapStyle = None
+    station_labels: StationLabels = None
+    overlays: MapLayers = None
 
 
 class DetView(_Request):
@@ -126,6 +149,13 @@ class DetView(_Request):
     depth: Scalar = None
     iso_mw: Scalar = None
     shells: Shells = None
+    map_style: MapStyle = None
+    station_labels: StationLabels = None
+    overlays: MapLayers = None
+
+
+class DetLayer(_Request):
+    shapefile: Union[list[ShapefilePart], None] = None
 
 
 class DetFigure(_Request):
@@ -217,5 +247,5 @@ def as_payload(model):
 
 __all__ = [
     "AdOptimize", "AdRun", "AdSensitivity", "AdShapefile", "AdVolume",
-    "DetFigure", "DetPreview", "DetRun", "DetView", "as_payload",
+    "DetFigure", "DetLayer", "DetPreview", "DetRun", "DetView", "MapLayer", "as_payload",
 ]

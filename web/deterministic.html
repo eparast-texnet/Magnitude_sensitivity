@@ -24,9 +24,35 @@
         <label><input type="radio" name="coord_mode" value="utm"> Easting / northing</label>
       </div>
       <p id="file_info" class="hint">Columns such as latitude/longitude or easting/northing. A noise column is optional.</p>
+      <label class="check"><input id="station_labels" name="station_labels" type="checkbox" checked> Station labels</label>
       <div class="actions">
         <button type="button" class="secondary" id="example_btn">Load example square array</button>
       </div>
+    </section>
+
+    <section>
+      <h2>Events</h2>
+      <label for="events_file">Event catalog CSV</label>
+      <input id="events_file" type="file" accept=".csv,text/csv">
+      <label for="event_mag_type">Catalog magnitude</label>
+      <select id="event_mag_type" name="event_mag_type">
+        <option value="auto" selected>From the column name</option>
+        <option value="ml">Local magnitude (Ml)</option>
+        <option value="mw">Moment magnitude (Mw)</option>
+      </select>
+      <p id="events_info" class="hint">Optional. Latitude, longitude and magnitude columns, as in a TexNet catalog export. Events are drawn as circles in the map's Ml colours; a larger circle is a larger magnitude. “From the column name” reads Local Magnitude or ML as Ml and Moment Magnitude or MW as Mw; a plain Magnitude column is read as Mw. Mw is converted to Ml. In the 3D view each event sits at its depth (a depth column in km, e.g. TexNet's depth below the ground surface); events without one are drawn at the surface. Download a catalog from catalog.texnet.beg.utexas.edu.</p>
+      <div class="actions">
+        <button type="button" class="secondary" id="events_clear" hidden>Remove the catalog</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Colormap</h2>
+      <div class="choices">
+        <label><input type="radio" name="map_style" value="fill" checked> Filled colours</label>
+        <label><input type="radio" name="map_style" value="contours"> Filled colours with contour lines</label>
+      </div>
+      <p class="hint">The map shows local magnitude, Ml = (Mw − 0.09) / 0.91. Contour lines are every 0.2 Ml. Colour min and max are still entered as Mw, below. The station table and the 3D surface stay in Mw.</p>
     </section>
 
     <section>
@@ -90,6 +116,11 @@
       <label for="noise_column">Noise column</label>
       <select id="noise_column" name="noise_column"></select>
       <p class="hint">Used when “Column in the CSV” is selected. Empty or non-positive cells fall back to u. This value enters the magnitude calculation. There is no separate noise map.</p>
+      <div class="row">
+        <div><label for="f_min">Noise frequency min (Hz)</label><input id="f_min" name="f_min" value="1"></div>
+        <div><label for="f_max">Noise frequency max (Hz)</label><input id="f_max" name="f_max" value="2"></div>
+      </div>
+      <p class="hint">Recorded in the parameter table of the downloaded figure; it does not change the calculation. The table's average noise is the mean of the station amplitudes used in the run.</p>
     </section>
 
     <section>
@@ -151,11 +182,27 @@
             </select>
           </div>
         </div>
-        <label><input type="checkbox" id="cross_sections" name="cross_sections" checked> Midpoint cross-sections</label>
+        <label class="check"><input type="checkbox" id="cross_sections" name="cross_sections" checked> Midpoint cross-sections</label>
         <p class="hint">Draws an east–west slice under the map and a north–south slice on the right, both through the middle of the area. Depth increases away from the map. Dashed lines mark the slices and the plan-view depth.</p>
         <p class="hint">The volume uses the same magnitude equation at each depth. The plan view is on top and the isosurface is below it. Drag the surface to rotate it. Depth increases downward.</p>
       </div>
       <p class="hint" id="d2_hint">One map at this depth. F = 4/(3π). Stress drop of 1e6 Pa is 1 MPa. Same homogeneous equations as v9.</p>
+    </section>
+
+    <section>
+      <h2>Map layers</h2>
+      <p class="hint">Shapefiles drawn on top of the magnitude map and at the surface of the 3D view, with their labels in a legend: faults, wells, boundaries. Lines, polygon edges and points are drawn. Ticked layers are drawn; unticking hides a layer and keeps it. This browser remembers the layers for later runs; Save layers keeps them in a file.</p>
+      <label for="layer_label">Legend label</label>
+      <input id="layer_label" placeholder="Faults" maxlength="80">
+      <label for="layer_files">Shapefile parts</label>
+      <input id="layer_files" type="file" multiple accept=".shp,.shx,.dbf,.prj,.cpg,.sbn,.sbx">
+      <div class="actions">
+        <button type="button" class="secondary" id="layer_add">Add layer</button>
+        <button type="button" class="secondary" id="layers_save">Save layers</button>
+        <button type="button" class="secondary" id="layers_load">Load layers</button>
+        <input id="layers_file" type="file" accept="application/json,.json" hidden>
+      </div>
+      <ul id="layer_list" class="layer-list"></ul>
     </section>
 
     <section>

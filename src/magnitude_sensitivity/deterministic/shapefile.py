@@ -123,11 +123,10 @@ def _mask_outside_rings(combo, volume, x_axis, y_axis, rings, zone, letter):
     return combo, volume
 
 
-def rings_from_upload(parts):
-    """Closed outline rings in longitude and latitude from uploaded shapefile parts.
+def _uploaded_parts(parts):
+    """{lower-case file name: bytes}, the .shp name and the .prj text of an upload.
 
     `parts` is a list of {"name", "b64"}. Only the uploaded files are used.
-    Returns the rings and the .shp file name.
     """
     import base64
     from pathlib import PurePath
@@ -145,12 +144,84 @@ def rings_from_upload(parts):
         raise ValueError("Upload the shapefile parts: .shp, .shx, .dbf, and .prj.")
     if shp_name is None:
         raise ValueError("The upload needs a .shp file, plus .shx, .dbf, and .prj.")
+    prj = files.get(shp_name.lower()[:-4] + ".prj")
+    prj_text = prj.decode("utf-8", errors="replace") if prj is not None else ""
+    return files, shp_name, prj_text
+
+
+def rings_from_upload(parts):
+    """Closed outline rings in longitude and latitude from uploaded shapefile parts.
+
+    `parts` is a list of {"name", "b64"}. Only the uploaded files are used.
+    Returns the rings and the .shp file name.
+    """
+    files, shp_name, prj_text = _uploaded_parts(parts)
     rings = _rings_from_shp_bytes(files[shp_name.lower()])
     if not rings:
         raise ValueError(
             "Shapefile has no closed polygon or polyline boundaries. "
             "Each part needs to be a closed loop."
         )
-    prj = files.get(shp_name.lower()[:-4] + ".prj")
-    prj_text = prj.decode("utf-8", errors="replace") if prj is not None else ""
     return _reproject_rings_to_lonlat(rings, prj_text), shp_name
+
+
+_POINT_TYPES = {1, 11, 21}
+_MULTIPOINT_TYPES = {8, 18, 28}
+
+
+def _geometries_from_shp_bytes(data):
+    """Every line (open or closed, polygon edges included) and point of a .shp file."""
+    if len(data) < 100 or struct.unpack(">i", data[:4])[0] != 9994:
+        raise ValueError("That file is not a shapefile (.shp).")
+    lines = []
+    points = []
+    offset = 100
+    while offset + 8 <= len(data):
+        content_bytes = struct.unpack(">i", data[offset + 4:offset + 8])[0] * 2
+        start = offset + 8
+        end = start + content_bytes
+        if content_bytes < 4 or end > len(data):
+            break
+        body = data[start:end]
+        shape_type = struct.unpack("<i", body[:4])[0]
+        offset = end
+        if shape_type in _POINT_TYPES and len(body) >= 20:
+            points.append(struct.unpack("<dd", body[4:20]))
+        elif shape_type in _MULTIPOINT_TYPES and len(body) >= 40:
+            count = struct.unpack("<i", body[36:40])[0]
+            stop = 40 + count * 16
+            if 0 < count and stop <= len(body):
+                points.extend(np.frombuffer(body[40:stop], dtype="<f8").reshape(count, 2).tolist())
+        elif shape_type in _POLY_TYPES and len(body) >= 44:
+            num_parts, num_points = struct.unpack("<ii", body[36:44])
+            part_end = 44 + 4 * num_parts
+            point_end = part_end + num_points * 16
+            if num_parts < 1 or num_points < 2 or point_end > len(body):
+                continue
+            parts = struct.unpack("<" + "i" * num_parts, body[44:part_end])
+            flat = np.frombuffer(body[part_end:point_end], dtype="<f8").reshape(num_points, 2).copy()
+            breaks = list(parts) + [num_points]
+            for begin, stop in zip(breaks[:-1], breaks[1:]):
+                if stop - begin >= 2:
+                    lines.append(flat[begin:stop])
+    points = np.asarray(points, dtype=float).reshape(-1, 2)
+    finite = np.all(np.isfinite(points), axis=1)
+    lines = [line for line in lines if np.all(np.isfinite(line))]
+    return lines, points[finite]
+
+
+def geometries_from_upload(parts):
+    """Lines and points in longitude and latitude from uploaded shapefile parts, and the .shp name.
+
+    Used for map layers drawn on top of the magnitude map, so open lines and
+    points are kept (the area outline needs closed rings instead).
+    """
+    files, shp_name, prj_text = _uploaded_parts(parts)
+    lines, points = _geometries_from_shp_bytes(files[shp_name.lower()])
+    if not lines and not len(points):
+        raise ValueError("The shapefile has no lines, polygons or points to draw.")
+    if lines:
+        lines = _reproject_rings_to_lonlat(lines, prj_text)
+    if len(points):
+        points = _reproject_rings_to_lonlat([points], prj_text)[0]
+    return lines, points, shp_name

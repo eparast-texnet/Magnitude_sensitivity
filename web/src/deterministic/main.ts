@@ -1,9 +1,10 @@
 // Deterministic page: station file, area, noise, velocity/source and grid inputs.
 
 import "../styles/deterministic.css";
-import { Json, ROUTES, checkHealth, fileToB64, postJson } from "../shared/api";
-import { UNREACHABLE, byId, checkedValue, explainFetch, setStatus, val } from "./dom";
-import { showPlots } from "./results";
+import { Json, ROUTES, checkHealth, postJson } from "../shared/api";
+import { UNREACHABLE, byId, checkedValue, explainFetch, fileParts, setStatus, val } from "./dom";
+import { checkedLayers, initLayers, layersSignature } from "./layers";
+import { hasRun, markLayersSent, refreshView, showPlots } from "./results";
 
 const EXAMPLE = `station,easting,northing
 S1,4000,5000
@@ -13,6 +14,7 @@ S4,12000,12000
 S5,8000,8000
 `;
 let csvText = "";
+let eventsText = "";
 let preview: Json = null;
 
 function formData(text: string): Record<string, unknown> {
@@ -73,14 +75,6 @@ async function readPreview(text: string): Promise<void> {
     (data.noise_columns.length ? ". Noise columns: " + data.noise_columns.join(", ") : ". No noise column found.");
 }
 
-async function fileParts(input: HTMLInputElement): Promise<{ name: string; b64: string }[]> {
-  const parts: { name: string; b64: string }[] = [];
-  for (const file of Array.from(input.files || [])) {
-    parts.push({ name: file.name, b64: await fileToB64(file) });
-  }
-  return parts;
-}
-
 // The filled box is rounded outward, so the stations on its edges stay inside it.
 function roundDown(value: number, digits: number): string {
   const f = 10 ** digits;
@@ -118,6 +112,36 @@ byId("utm_zone").addEventListener("change", refreshPreview);
 byId("utm_letter").addEventListener("change", refreshPreview);
 showAoi();
 showView();
+
+// Display settings: after a run they redraw the map without running again.
+function redrawIfRun(): void {
+  if (hasRun()) refreshView();
+}
+byId("station_labels").addEventListener("change", redrawIfRun);
+document.querySelectorAll('input[name="map_style"]').forEach(el => {
+  el.addEventListener("change", redrawIfRun);
+});
+initLayers(redrawIfRun);
+
+const EVENTS_HINT = byId("events_info").textContent || "";
+function setEvents(text: string, note: string): void {
+  eventsText = text;
+  byId("events_info").textContent = note;
+  byId("events_clear").hidden = !text;
+}
+byId<HTMLInputElement>("events_file").addEventListener("change", async (ev) => {
+  const file = ((ev.target as HTMLInputElement).files || [])[0];
+  if (!file) {
+    setEvents("", EVENTS_HINT);
+    return;
+  }
+  setEvents(await file.text(), "Event catalog: " + file.name + ". It is drawn on the next run.");
+});
+byId("events_clear").addEventListener("click", () => {
+  byId<HTMLInputElement>("events_file").value = "";
+  setEvents("", EVENTS_HINT);
+  setStatus("Catalog removed. Run again to take the events off the map.");
+});
 checkHealth().catch(function () {
   setStatus(UNREACHABLE, true);
 });
@@ -194,6 +218,9 @@ byId("form").addEventListener("submit", async (ev) => {
     const payload = formData(csvText);
     // A 3D run also returns the nested isosurfaces, so the page can switch levels without asking again.
     payload.shells = true;
+    payload.events_csv = eventsText;
+    payload.overlays = checkedLayers();
+    const layersSent = layersSignature();
     const mode = checkedValue("aoi_mode");
     if (mode === "shapefile") {
       const parts = await fileParts(byId<HTMLInputElement>("shp_files"));
@@ -203,6 +230,7 @@ byId("form").addEventListener("submit", async (ev) => {
       }
     }
     const data = await postJson(ROUTES.deterministic.run, payload, "Run failed");
+    markLayersSent(layersSent);
     showPlots(data);
     const s = data.stats;
     const depthNote = s.view_mode === "3d" ? " Depth levels: " + s.n_depth + "." : "";

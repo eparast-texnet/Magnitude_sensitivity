@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  MAX_DRAWING_BUFFER_AREA, autoExaggeration, cssColor, depthTicks, exportScale, maxDepthKm, meshBuffers, niceScaleBar, orientFaces,
+  MAX_DRAWING_BUFFER_AREA, autoExaggeration, cssColor, depthTicks, eventRadii, exportScale, hexRgba, maxDepthKm, meshBuffers,
+  niceScaleBar, orientFaces,
   sceneExtent, surfaceList, tileBounds, tilesForBox, tileUrl, vertexNormals
 } from "./geometry";
 
@@ -162,5 +163,19 @@ describe("exportScale", () => {
     expect(f).toBeGreaterThan(8);
     expect(exportScale(2000, 100, 1200, 4096)).toBeCloseTo(4096 / 2000, 9);
     expect(exportScale(100000, 100000, 1200, 16384)).toBe(1);
+  });
+});
+
+describe("3D map layers", () => {
+  it("reads layer colours", () => {
+    expect(hexRgba("#7a1f1f")).toEqual([122, 31, 31, 255]);
+    expect(hexRgba("#143D73", 128)).toEqual([20, 61, 115, 128]);
+    expect(hexRgba("red")).toEqual([40, 40, 40, 255]);
+  });
+
+  it("sizes events by magnitude", () => {
+    expect(eventRadii([])).toEqual([]);
+    expect(eventRadii([2, 2])).toEqual([7, 7]);
+    expect(eventRadii([1, 2, 3])).toEqual([4, 8.5, 13]);
   });
 });

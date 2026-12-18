@@ -234,7 +234,9 @@ def test_station_table_rewrite_leaves_no_partial_file(client, tmp_path):
     run = client.post("/api/deterministic/run", json=DET_DEFAULTS).json()
     client.post("/api/deterministic/view", json={"run_id": run["run_id"], "depth": 8000})
     folder = tmp_path / "results" / run["run_id"]
-    assert sorted(p.name for p in folder.iterdir()) == ["case.json", "case.npz", "mw.png", "stations.csv"]
+    assert sorted(p.name for p in folder.iterdir()) == [
+        "case.json", "case.npz", "display.json", "mw.png", "stations.csv",
+    ]
 
 
 def test_focus_needs_its_center(client):

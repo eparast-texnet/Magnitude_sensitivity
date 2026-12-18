@@ -92,6 +92,16 @@ pre {
   overflow: auto;
 }
 a { color: var(--accent-2); }
+label.check { display: flex; align-items: center; gap: 6px; color: var(--ink); font-size: 14px; margin: 10px 0 0; }
+label.check input { width: auto; margin: 0; }
+.actions { flex-wrap: wrap; }
+.layer-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.layer-list li { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.layer-list label { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--ink); font-size: 14px; flex: 1; min-width: 0; }
+.layer-list label span.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.layer-list input { width: auto; margin: 0; }
+.layer-list button { padding: 4px 8px; font-size: 12px; }
+.swatch { width: 28px; height: 5px; border-radius: 2px; flex: none; }
 
 /* Wide screens: the page fills the window. The inputs and the results scroll on their own,
    and the figure is sized to the height that is left, so a result is visible without scrolling. */

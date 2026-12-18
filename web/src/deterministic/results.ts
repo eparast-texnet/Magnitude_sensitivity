@@ -3,10 +3,23 @@
 import { Json, ROUTES, postForPng, postJson } from "../shared/api";
 import { isoExporter, mountIso, selectIsoLevel, setStationInfo } from "../shared/scene3d";
 import { saveBlob } from "../shared/png-export";
-import { byId, explainFetch, setStatus } from "./dom";
+import { byId, checkedValue, explainFetch, setStatus } from "./dom";
+import { checkedLayers, layersSignature } from "./layers";
 
 let currentRun: string | null = null;
 let stationsUrl = "";
+// The map layers the server last received for this run, so a view request sends them only when they change.
+let layersSent = "";
+
+export function hasRun(): boolean {
+  return currentRun !== null;
+}
+export function markLayersSent(signature: string): void {
+  layersSent = signature;
+}
+function stationLabelsOn(): boolean {
+  return byId<HTMLInputElement>("station_labels").checked;
+}
 
 /** The "Stations in the area" table: Mw at each station for the depth on show. */
 function showStationTable(stations: Json[], depthM: number): void {
@@ -81,7 +94,8 @@ export function showPlots(data: Json): void {
   if (three) {
     byId("result_iso").addEventListener("change", changeIso);
     mountIso(byId("iso_view"), data.mesh, {
-      geo: data.geo, shells: data.shells, stationInfo: stationLines(data.stations, data.depth_m)
+      geo: data.geo, shells: data.shells, stationInfo: stationLines(data.stations, data.depth_m),
+      labels: stationLabelsOn(), overlay: data.scene_layers || null
     }).catch(err => setStatus("Could not load the 3D view: " + explainFetch(err), true));
     showIsoNote(data);
     byId("download_iso").addEventListener("click", downloadIso);
@@ -139,21 +153,30 @@ function changeIso(): void {
   refreshView();
 }
 
-async function refreshView(): Promise<void> {
-  const body: { run_id: string | null; depth: string; iso_mw?: string } = {
+/** Redraw the run's figures for the depth, level and display settings on the page. */
+export async function refreshView(): Promise<void> {
+  const body: Record<string, unknown> = {
     run_id: currentRun,
-    depth: byId<HTMLSelectElement>("result_depth").value
+    depth: byId<HTMLSelectElement>("result_depth").value,
+    station_labels: stationLabelsOn(),
+    map_style: checkedValue("map_style")
   };
   const iso = document.getElementById("result_iso") as HTMLSelectElement | null;
   if (iso) body.iso_mw = iso.value;
+  const layers = layersSignature();
+  if (layers !== layersSent) body.overlays = checkedLayers();
   setStatus("Updating the figure…");
   try {
     const data = await postJson(ROUTES.deterministic.view, body, "Could not update the figure");
+    layersSent = layers;
     byId<HTMLImageElement>("plan_img").src = data.plan_url + "?t=" + Date.now();
     const view = document.getElementById("iso_view");
     if (view && data.mesh) {
       // The shells belong to the run and do not change with the depth or level: keep them.
-      await mountIso(view, data.mesh, { geo: data.geo, stationInfo: stationLines(data.stations, data.depth_m) });
+      await mountIso(view, data.mesh, {
+        geo: data.geo, stationInfo: stationLines(data.stations, data.depth_m), labels: stationLabelsOn(),
+        overlay: data.scene_layers || null
+      });
       showIsoNote(data);
     } else if (view && data.stations) {
       setStationInfo(view, stationLines(data.stations, data.depth_m));

@@ -1,6 +1,6 @@
 // Small DOM helpers of the deterministic page.
 
-import { errorText } from "../shared/api";
+import { errorText, fileToB64 } from "../shared/api";
 
 /** Shown when the server cannot be reached at all. */
 export const UNREACHABLE =
@@ -22,4 +22,12 @@ export function setStatus(text?: string, isError?: boolean): void {
 }
 export function explainFetch(err: unknown): string {
   return errorText(err, UNREACHABLE);
+}
+/** The chosen files as {name, b64}, the form the shapefile requests take. */
+export async function fileParts(input: HTMLInputElement): Promise<{ name: string; b64: string }[]> {
+  const parts: { name: string; b64: string }[] = [];
+  for (const file of Array.from(input.files || [])) {
+    parts.push({ name: file.name, b64: await fileToB64(file) });
+  }
+  return parts;
 }

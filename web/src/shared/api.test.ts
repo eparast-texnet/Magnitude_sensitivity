@@ -23,7 +23,7 @@ describe("ROUTES", () => {
     const all = [
       ROUTES.health, ...Object.values(ROUTES.deterministic), ...Object.values(ROUTES.arrayDesign),
     ];
-    expect(all).toHaveLength(11);
+    expect(all).toHaveLength(12);
     for (const route of all) {
       expect(route.startsWith("api/")).toBe(true);
       expect(route).not.toMatch(/^\/|:\/\//);

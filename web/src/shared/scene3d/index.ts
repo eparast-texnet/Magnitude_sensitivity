@@ -7,7 +7,7 @@
 
 import type { IsoMesh, SceneOptions } from "./viewer";
 
-export type { IsoMesh, SceneGeo, SceneOptions, Shell } from "./viewer";
+export type { IsoMesh, SceneGeo, SceneOptions, SceneOverlay, Shell } from "./viewer";
 
 type ViewerModule = typeof import("./viewer");
 

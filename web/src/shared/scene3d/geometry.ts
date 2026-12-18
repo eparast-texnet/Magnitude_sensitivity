@@ -21,6 +21,45 @@ export interface IsoMesh {
 
 export interface LonLat { lon: number[]; lat: number[] }
 
+/** Points of the 3D scene: x/y in the scene's kilometres (orbit view) and lon/lat (map view). */
+export interface ScenePoints { x: number[]; y: number[]; lon: number[]; lat: number[] }
+
+/** Catalog events: Ml, depth in km below the surface (null: not in the catalog), colour 0–1. */
+export interface SceneEvents extends ScenePoints {
+  ml: number[];
+  depth: (number | null)[];
+  color: number[][];
+}
+
+/** A shapefile layer drawn at the surface. */
+export interface SceneLayer {
+  label: string;
+  color: string;                 // #rrggbb
+  lines: ScenePoints[];
+  points: ScenePoints | null;
+}
+
+/** What the deterministic tool draws in the 3D view besides the surfaces and stations. */
+export interface SceneOverlay {
+  events: SceneEvents | null;
+  layers: SceneLayer[];
+}
+
+/** #rrggbb to [r, g, b, a] (0–255). Anything else is a dark grey. */
+export function hexRgba(hex: string, alpha = 255): [number, number, number, number] {
+  const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || "");
+  if (!match) return [40, 40, 40, alpha];
+  return [parseInt(match[1], 16), parseInt(match[2], 16), parseInt(match[3], 16), alpha];
+}
+
+/** Circle radius in pixels for each event: a larger magnitude, a larger circle (4 to 13 px). */
+export function eventRadii(ml: number[]): number[] {
+  if (!ml.length) return [];
+  const low = Math.min(...ml), high = Math.max(...ml);
+  if (high - low < 1e-6) return ml.map(() => 7);
+  return ml.map(m => 4 + 9 * (m - low) / (high - low));
+}
+
 /** Longitude/latitude of the scene, sent next to the mesh in map runs (null otherwise). */
 export interface SceneGeo {
   mesh: LonLat;

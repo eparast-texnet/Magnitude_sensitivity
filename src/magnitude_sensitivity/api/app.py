@@ -163,6 +163,10 @@ def create_app(data_dir, secret=None, static_dir=STATIC_DIR, docs=None):
             "Cache-Control": "no-store",
         })
 
+    @app.post("/api/deterministic/layer")
+    def det_layer(body: models.DetLayer):
+        return _answer(service.shapefile_layer, as_payload(body))
+
     @app.get("/api/deterministic/results/{run_id}/{name}")
     def det_result(run_id: str, name: str):
         target = store.file(run_id, name)

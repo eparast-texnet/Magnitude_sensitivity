@@ -19,8 +19,9 @@ from magnitude_sensitivity.deterministic import render, service
 GOLDEN = Path(__file__).resolve().parent / "baseline" / "golden" / "baseline.json"
 
 # Added after the original scripts, next to the mesh: lon/lat for the 3D map view
-# ("geo") and the nested isosurfaces ("shells"). The mesh itself is compared as before.
-SCENE_EXTRAS = ("geo", "shells")
+# ("geo"), the nested isosurfaces ("shells") and the catalog events and shapefile
+# layers of the 3D view ("scene_layers"). The mesh itself is compared as before.
+SCENE_EXTRAS = ("geo", "shells", "scene_layers")
 
 
 def _without(result, keys):

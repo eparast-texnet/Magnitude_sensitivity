@@ -85,7 +85,8 @@ stop it with Ctrl+C. The portal's `EmbeddedApps:magsens` setting points at
 ```
 src/magnitude_sensitivity/
   core/            Closed-form magnitude (Mo/R^3, combined Mw) and the isosurface. One copy, used by both tools.
-  deterministic/   Station tables, UTM, shapefile outlines, grid, matplotlib figure, stored runs.
+  deterministic/   Station tables, UTM, shapefile outlines, grid, matplotlib figure (in Ml, with optional
+                   contours, catalog events and shapefile layers), stored runs.
   array_design/    Design sampling, masks, scenario sensitivity, optimizer, 3D volume.
   api/             FastAPI application: JSON API under /api, built pages under /.
   static/          Built web pages (generated from web/, committed so Python alone is enough to run).
