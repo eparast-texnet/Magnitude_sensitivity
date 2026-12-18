@@ -114,6 +114,28 @@ def test_exact_level_ties_flat_regions_and_negative_zero():
     assert sum(counts) > 0
 
 
+def test_realistic_grid_mixes_every_cell_size():
+    # The size of a 3D run: cells with 3 to 6 points are fanned in separate stacks.
+    depths = np.arange(0.0, 10001.0, 1000.0)
+    volume, x_km, y_km, z_km = _magnitude_volume(7, 30, (len(depths), 60, 70), depths, nan_cells=40)
+    for level in (0.5, 1.0, float(np.nanmedian(volume))):
+        assert _assert_same(volume, level, x_km, y_km, z_km) > 1000
+
+
+def test_negative_zero_points_keep_the_original_choice():
+    # Points at x = -0.0 arise when a corner equals the level and the edge falls:
+    # t = 0 / (negative) = -0.0. Those cells are fanned one by one, as before.
+    rng = np.random.default_rng(5)
+    volume = np.round(rng.uniform(-1, 1, size=(4, 6, 6)) * 2) / 2
+    x_km = np.array([-0.0, 0.0, 1.0, 2.0, 3.0, 4.0])
+    y_km = np.array([-0.0, 1.0, 2.0, 3.0, 4.0, 5.0])
+    z_km = np.array([-0.0, 1.0, 2.0, 3.0])
+    triangles = isosurface_triangles(volume, 0.0, x_km, y_km, z_km)
+    assert any(np.any(np.signbit(np.asarray(p)) & (np.asarray(p) == 0.0)) for tri in triangles for p in tri)
+    for level in (-0.5, 0.0, 0.5):
+        _assert_same(volume, level, x_km, y_km, z_km)
+
+
 def test_small_and_degenerate_shapes():
     for shape in ((1, 4, 4), (4, 1, 4), (2, 2, 2)):
         volume = np.arange(np.prod(shape), dtype=float).reshape(shape)

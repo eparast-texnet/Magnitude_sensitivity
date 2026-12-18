@@ -34,12 +34,63 @@ def _fan(pts):
     return [(pts[0], pts[p], pts[p + 1]) for p in range(1, len(pts) - 1)]
 
 
+def _fan_cells(points, edge_hit):
+    """`_fan` for every crossing cell at once, cells with the same number of points together.
+
+    `points` is (cells, 12, 3), `edge_hit` (cells, 12) marks the edges that cross.
+    The NumPy steps of `_fan` run on stacks of equal-sized cells (one LAPACK
+    call per matrix, the same reductions and sort), so every cell gets exactly
+    the triangles `_fan` gives it. The rows are deduplicated as `np.unique(axis=0)`
+    does: sorted by x, then y, then z, exact repeats dropped. A cell with a
+    negative zero among its points goes through `_fan` itself, because there
+    `np.unique` may keep either of -0.0 and 0.0.
+    """
+    per_cell = [None] * points.shape[0]
+    filled = np.where(edge_hit[..., None], points, np.inf)
+    order = np.lexsort((filled[..., 2], filled[..., 1], filled[..., 0]), axis=-1)
+    ordered = np.take_along_axis(filled, order[..., None], axis=1)
+    keep = np.isfinite(ordered[..., 0])
+    keep[:, 1:] &= np.any(ordered[:, 1:] != ordered[:, :-1], axis=2)
+    counts = keep.sum(axis=1)
+    signed_zero = np.any(edge_hit[..., None] & (points == 0.0) & np.signbit(points), axis=(1, 2))
+    for n in np.flatnonzero(signed_zero):
+        per_cell[n] = _fan(points[n][edge_hit[n]])
+    counts[signed_zero] = -1
+    for size in np.unique(counts):
+        if size < 0:
+            continue
+        cells = np.flatnonzero(counts == size)
+        if size < 3:
+            for n in cells:
+                per_cell[n] = []
+            continue
+        pts = ordered[cells][keep[cells]].reshape(cells.size, size, 3)
+        center = pts.mean(axis=1)
+        rel = pts - center[:, None, :]
+        _, _, vh = np.linalg.svd(rel, full_matrices=False)
+        normal = vh[:, -1]
+        tangent = vh[:, 0]
+        bitangent = np.cross(normal, tangent)
+        angle = np.arctan2(
+            np.matmul(rel, bitangent[..., None])[..., 0],
+            np.matmul(rel, tangent[..., None])[..., 0],
+        )
+        pts = np.take_along_axis(pts, np.argsort(angle, axis=1)[..., None], axis=1)
+        for row, n in enumerate(cells):
+            cell = pts[row]
+            per_cell[n] = [(cell[0], cell[p], cell[p + 1]) for p in range(1, size - 1)]
+    triangles = []
+    for cell_triangles in per_cell:
+        triangles.extend(cell_triangles)
+    return triangles
+
+
 def isosurface_triangles(volume, level, x_km, y_km, z_km):
     """Surface where the magnitude volume equals one Mw. Same extractor as the deterministic tool.
 
-    The search for crossing cells and edge points runs on whole arrays; each
-    crossing cell is then fanned exactly as before, in the same k, j, i order,
-    so the triangles are identical to the cell-by-cell version.
+    The search for crossing cells and edge points runs on whole arrays, and so
+    does the fan (`_fan_cells`); the triangles come out in the same k, j, i
+    cell order and are identical to the cell-by-cell version.
     """
     volume = np.asarray(volume, dtype=float)
     nz, ny, nx = volume.shape
@@ -88,7 +139,4 @@ def isosurface_triangles(volume, level, x_km, y_km, z_km):
                 ca, cb = corner_xyz[a][d], corner_xyz[b][d]
                 points[:, e, d] = ca + t * (cb - ca)
 
-    triangles = []
-    for n in range(kk.size):
-        triangles.extend(_fan(points[n][edge_hit[n]]))
-    return triangles
+    return _fan_cells(points, edge_hit)
